@@ -1,9 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/app.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/core/format/money_format.dart';
+import 'package:renojot/data/local/offline_queue_store.dart';
 import 'package:renojot/data/models/m2_models.dart';
 import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/data/models/models.dart';
@@ -149,7 +152,113 @@ void main() {
 
     expect(find.text('新家记'), findsOneWidget);
     expect(find.text('登录'), findsWidgets);
+    expect(find.text('忘记密码？'), findsOneWidget);
     expect(find.textContaining('当前服务器'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('OfflineQueueStore 持久化草稿与待发队列，按账号隔离且退出时彻底清理', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final store = OfflineQueueStore(prefs);
+    final imgBytes = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    await store.saveComposeDraft(
+      'u1',
+      'p1',
+      ComposeDraft(
+        content: '餐厅水电草稿',
+        roomName: '餐厅',
+        wallLabel: '东墙',
+        stageName: '水电',
+        visibility: 'shared',
+        clientOpId: 'op-draft-1',
+        files: [PickedAttachment(name: 'a.png', bytes: imgBytes)],
+      ),
+    );
+    await store.savePendingDrafts('u1', [
+      PendingRecordDraft(
+        clientOpId: 'op-pend-1',
+        projectId: 'p1',
+        content: '断网待发记录',
+        roomName: '主卧',
+        wallLabel: '北墙',
+        stageName: '水电',
+        visibility: 'family',
+        files: [PickedAttachment(name: 'b.png', bytes: imgBytes)],
+        createdAt: DateTime(2026, 12, 21, 12, 0),
+        errorMessage: '网络中断',
+      ),
+    ]);
+
+    // 同一账号重新读取完全恢复
+    final restoredDraft = store.loadComposeDraft('u1', 'p1');
+    expect(restoredDraft.content, '餐厅水电草稿');
+    expect(restoredDraft.wallLabel, '东墙');
+    expect(restoredDraft.clientOpId, 'op-draft-1');
+    expect(restoredDraft.files.first.bytes, imgBytes);
+
+    final restoredPending = store.loadPendingDrafts('u1');
+    expect(restoredPending.length, 1);
+    expect(restoredPending.first.clientOpId, 'op-pend-1');
+    expect(restoredPending.first.files.first.bytes, imgBytes);
+
+    // 另一账号完全隔离，读不到 u1 的私有草稿和待发队列
+    expect(store.loadComposeDraft('u2', 'p1').isEmpty, isTrue);
+    expect(store.loadPendingDrafts('u2'), isEmpty);
+
+    // 退出账号后彻底清理
+    await store.clearAllForUser('u1');
+    expect(store.loadComposeDraft('u1', 'p1').isEmpty, isTrue);
+    expect(store.loadPendingDrafts('u1'), isEmpty);
+  });
+
+  testWidgets('M4 我的页（所有者）展示 XLSX/ZIP 导出、容量与项目安全管理', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(tester, prefs, const Size(1280, 900), 1.0);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('导出完整项目表格（XLSX）'), findsOneWidget);
+    expect(find.text('导出完整项目档案（ZIP，含全部原图）'), findsOneWidget);
+    expect(find.text('附件存储容量'), findsOneWidget);
+    expect(find.text('转让项目所有权'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('隐私与数据说明'), findsOneWidget);
+    expect(find.text('注销账号'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('M4 我的页（工长）隐藏家庭 XLSX/ZIP 导出与项目管理，保留阶段报告与隐私说明', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(1280, 900),
+      1.0,
+      role: 'collaborator',
+    );
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    expect(find.text('导出完整项目表格（XLSX）'), findsNothing);
+    expect(find.text('导出完整项目档案（ZIP，含全部原图）'), findsNothing);
+    expect(find.text('删除当前项目'), findsNothing);
+    expect(find.text('复制阶段施工报告（CSV）'), findsOneWidget);
+    expect(find.text('隐私与数据说明'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

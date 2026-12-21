@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/config/app_config.dart';
+import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 
 class AuthPage extends ConsumerStatefulWidget {
@@ -54,6 +55,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
         email: _emailController.text.trim(),
         password: _passwordController.text,
         name: _nameController.text.trim(),
+        inviteCode: inviteCode,
       );
     } else {
       await authCtrl.login(
@@ -61,6 +63,14 @@ class _AuthPageState extends ConsumerState<AuthPage> {
         password: _passwordController.text,
       );
     }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) =>
+          _ForgotPasswordDialog(initialEmail: _emailController.text.trim()),
+    );
   }
 
   @override
@@ -217,6 +227,18 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                             )
                           : Text(_isRegister ? '注册并登录' : '登录'),
                     ),
+                    if (!_isRegister) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: authState.isBusy
+                              ? null
+                              : _showForgotPasswordDialog,
+                          child: const Text('忘记密码？'),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -224,6 +246,97 @@ class _AuthPageState extends ConsumerState<AuthPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ForgotPasswordDialog extends ConsumerStatefulWidget {
+  const _ForgotPasswordDialog({required this.initialEmail});
+  final String initialEmail;
+
+  @override
+  ConsumerState<_ForgotPasswordDialog> createState() =>
+      _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
+  late final TextEditingController _emailCtrl;
+  bool _submitting = false;
+  String? _resultMessage;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = _emailCtrl.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _error = '请输入有效的注册邮箱');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final msg = await ref
+          .read(authControllerProvider.notifier)
+          .requestPasswordReset(email);
+      if (mounted) setState(() => _resultMessage = msg);
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('找回密码'),
+      content: SizedBox(
+        width: 400,
+        child: _resultMessage != null
+            ? Text(_resultMessage!)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('请输入注册时使用的邮箱，系统将按当前环境配置发送或引导密码重置。'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: '注册邮箱',
+                      border: const OutlineInputBorder(),
+                      errorText: _error,
+                    ),
+                  ),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          child: Text(_resultMessage != null ? '关闭' : '取消'),
+        ),
+        if (_resultMessage == null)
+          FilledButton(
+            onPressed: _submitting ? null : _submit,
+            child: Text(_submitting ? '提交中...' : '申请重置'),
+          ),
+      ],
     );
   }
 }

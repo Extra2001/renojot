@@ -18,7 +18,7 @@ An open-source, cross-platform home renovation planner for budgeting, shopping, 
 | Go Module | `github.com/Extra2001/renojot/server`（位于 `server/`） |
 | 服务端程序 / 数据目录 | `renojot-server` / `renojot-data` |
 
-## 技术栈与锁定版本（M0 ～ M3）
+## 技术栈与锁定版本（M0 ～ M4）
 
 - **客户端**：Flutter `3.50.3`（stable）、Dart `3.14.3`、官方 Material Design 3（`material_ui`）、`flutter_riverpod 2.6.1`、`go_router 14.8.1`、`pocketbase 0.26.0`
 - **服务端**：Go `1.27.0`、PocketBase Framework `v0.40.6`、内置 SQLite 与受保护本地附件（单二进制，无外部数据库/对象存储/消息队列）
@@ -107,6 +107,7 @@ flutter build web --dart-define=API_BASE_URL=http://127.0.0.1:8090
 | [AGENTS.md](AGENTS.md) | 每次开发必须遵守的工程约束 |
 | [STATUS.md](STATUS.md) | 当前阶段、通过项、未验证平台与下一步 |
 | [docs/DEMO-M1.md](docs/DEMO-M1.md) | 5 分钟双账号实时同步与撤权演示手册 |
+| [docs/OPS-M4.md](docs/OPS-M4.md) | 公开试用前安全配置、热备与恢复演练手册 |
 | [docs/01-product.md](docs/01-product.md) | 业主端产品需求 |
 | [docs/02-engineering.md](docs/02-engineering.md) | 工程设计与权限契约 |
 | [docs/03-money.md](docs/03-money.md) | 预算规则与验收样例（M2） |

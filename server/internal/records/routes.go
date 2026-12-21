@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Extra2001/renojot/server/internal/authz"
+	"github.com/Extra2001/renojot/server/internal/ops"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -196,6 +197,15 @@ func handleCreateRecord(e *core.RequestEvent) error {
 				return authz.WriteError(e, status, code, msg, nil)
 			}
 			uploads = append(uploads, u)
+		}
+		if len(uploads) > 0 {
+			var addBytes int64
+			for _, u := range uploads {
+				addBytes += u.SizeBytes
+			}
+			if _, exceeded, qErr := ops.CheckProjectQuota(e.App, projectID, addBytes); qErr == nil && exceeded {
+				return authz.WriteError(e, http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "当前项目附件空间已达上限，请导出备份或清理后再上传", nil)
+			}
 		}
 	} else {
 		var req createRecordJSONReq
@@ -497,12 +507,17 @@ func handleAddAttachments(e *core.RequestEvent) error {
 	}
 
 	uploads := make([]validatedUpload, 0, len(fileHeaders))
+	var addBytes int64
 	for _, fh := range fileHeaders {
 		u, status, code, msg := validateMultipartFile(fh, maxBytes)
 		if code != "" {
 			return authz.WriteError(e, status, code, msg, nil)
 		}
+		addBytes += u.SizeBytes
 		uploads = append(uploads, u)
+	}
+	if _, exceeded, qErr := ops.CheckProjectQuota(e.App, projectID, addBytes); qErr == nil && exceeded {
+		return authz.WriteError(e, http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "当前项目附件空间已达上限，请导出备份或清理后再上传", nil)
 	}
 
 	var updatedRec *core.Record

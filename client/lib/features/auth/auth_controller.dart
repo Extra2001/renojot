@@ -126,12 +126,18 @@ class AuthController extends Notifier<AuthState> {
     required String email,
     required String password,
     required String name,
+    String inviteCode = '',
   }) async {
     state = state.copyWith(isBusy: true, clearError: true);
     try {
       final user = await ref
           .read(authRepositoryProvider)
-          .register(email: email, password: password, name: name);
+          .register(
+            email: email,
+            password: password,
+            name: name,
+            inviteCode: inviteCode,
+          );
       state = state.copyWith(
         user: user,
         isBusy: false,
@@ -148,7 +154,24 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
+  Future<String> requestPasswordReset(String email) {
+    return ref.read(opsRepositoryProvider).requestPasswordReset(email);
+  }
+
+  Future<void> deleteAccount(String password) async {
+    final uid = state.user?.id ?? '';
+    await ref.read(opsRepositoryProvider).deleteAccount(password);
+    if (uid.isNotEmpty) {
+      await ref.read(offlineQueueStoreProvider).clearAllForUser(uid);
+    }
+    await logout();
+  }
+
   Future<void> logout() async {
+    final uid = state.user?.id ?? '';
+    if (uid.isNotEmpty) {
+      await ref.read(offlineQueueStoreProvider).clearAllForUser(uid);
+    }
     await ref.read(authRepositoryProvider).logout();
     state = state.copyWith(
       clearUser: true,

@@ -63,20 +63,21 @@ class AuthRepository {
     required String email,
     required String password,
     required String name,
+    String inviteCode = '',
   }) async {
     final trimmedEmail = email.trim();
     final trimmedName = name.trim();
     try {
-      await _holder.client
-          .collection('users')
-          .create(
-            body: {
-              'email': trimmedEmail,
-              'password': password,
-              'passwordConfirm': password,
-              'name': trimmedName,
-            },
-          );
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/auth/register',
+        method: 'POST',
+        body: {
+          'email': trimmedEmail,
+          'password': password,
+          'name': trimmedName,
+          if (inviteCode.trim().isNotEmpty) 'inviteCode': inviteCode.trim(),
+        },
+      );
       return await login(email: trimmedEmail, password: password);
     } catch (e) {
       throw mapPocketBaseError(e);

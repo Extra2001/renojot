@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/config/app_config.dart';
+import 'package:renojot/data/local/offline_queue_store.dart';
 import 'package:renojot/data/pocketbase/pb_client_factory.dart';
 import 'package:renojot/data/repositories/auth_repository.dart';
 import 'package:renojot/data/repositories/finance_repository.dart';
 import 'package:renojot/data/repositories/item_repository.dart';
+import 'package:renojot/data/repositories/ops_repository.dart';
 import 'package:renojot/data/repositories/project_repository.dart';
 import 'package:renojot/data/repositories/record_repository.dart';
 import 'package:renojot/data/repositories/site_repository.dart';
@@ -41,6 +43,14 @@ final financeRepositoryProvider = Provider<FinanceRepository>((ref) {
 
 final siteRepositoryProvider = Provider<SiteRepository>((ref) {
   return SiteRepository(ref.watch(pbClientHolderProvider));
+});
+
+final opsRepositoryProvider = Provider<OpsRepository>((ref) {
+  return OpsRepository(ref.watch(pbClientHolderProvider));
+});
+
+final offlineQueueStoreProvider = Provider<OfflineQueueStore>((ref) {
+  return OfflineQueueStore(ref.watch(sharedPreferencesProvider));
 });
 
 class ThemeModeController extends Notifier<ThemeMode> {

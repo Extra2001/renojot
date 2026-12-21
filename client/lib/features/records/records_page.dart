@@ -245,7 +245,39 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                 ),
               ),
             ),
-          // 断网未同步记录（显式标明未同步，支持一键重试）
+          // 断网未同步记录（显式标明未同步，支持单条或一键全部重发）
+          if (pending.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '本机暂存 ${pending.length} 条待发记录',
+                      style: tt.labelLarge?.copyWith(color: cs.error),
+                    ),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final res = await ref
+                          .read(recordControllerProvider.notifier)
+                          .retryAllPendingDrafts();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '重发完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.sync),
+                    label: const Text('全部重发'),
+                  ),
+                ],
+              ),
+            ),
           for (final draft in pending)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),

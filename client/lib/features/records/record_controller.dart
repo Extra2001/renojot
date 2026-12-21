@@ -200,8 +200,18 @@ class RecordController extends Notifier<RecordListState> {
       return const RecordListState();
     }
 
+    final userId = auth.user?.id ?? '';
+    final store = ref.read(offlineQueueStoreProvider);
+    final persistedPending = store.loadPendingDrafts(userId);
+    final persistedCompose = store.loadComposeDraft(userId, activeProjectId);
+
     Future.microtask(() => _switchProject(activeProjectId));
-    return RecordListState(projectId: activeProjectId, isLoading: true);
+    return RecordListState(
+      projectId: activeProjectId,
+      pendingDrafts: persistedPending,
+      composeDraft: persistedCompose,
+      isLoading: true,
+    );
   }
 
   Future<void> _teardownRealtime() async {
@@ -366,10 +376,27 @@ class RecordController extends Notifier<RecordListState> {
 
   void updateComposeDraft(ComposeDraft draft) {
     state = state.copyWith(composeDraft: draft);
+    final uid = ref.read(authControllerProvider).user?.id ?? '';
+    final pid = state.projectId ?? '';
+    if (uid.isNotEmpty && pid.isNotEmpty) {
+      ref.read(offlineQueueStoreProvider).saveComposeDraft(uid, pid, draft);
+    }
   }
 
   void clearComposeDraft() {
     state = state.copyWith(composeDraft: const ComposeDraft());
+    final uid = ref.read(authControllerProvider).user?.id ?? '';
+    final pid = state.projectId ?? '';
+    if (uid.isNotEmpty && pid.isNotEmpty) {
+      ref.read(offlineQueueStoreProvider).clearComposeDraft(uid, pid);
+    }
+  }
+
+  Future<void> _persistPending(List<PendingRecordDraft> drafts) async {
+    final uid = ref.read(authControllerProvider).user?.id ?? '';
+    if (uid.isNotEmpty) {
+      await ref.read(offlineQueueStoreProvider).savePendingDrafts(uid, drafts);
+    }
   }
 
   /// 提交随手拍记录。网络失败时保留为“未同步”草稿并保留同一 clientOpId，重试后服务端幂等去重仅存一份。
@@ -442,6 +469,8 @@ class RecordController extends Notifier<RecordListState> {
           pendingDrafts: nextPending,
           composeDraft: const ComposeDraft(),
         );
+        clearComposeDraft();
+        await _persistPending(nextPending);
         return (synced: false, error: '当前网络不太稳定，已暂存在本机，恢复后可一键重发');
       }
       return (synced: false, error: e.message);
@@ -475,11 +504,11 @@ class RecordController extends Notifier<RecordListState> {
             clientOpId: draft.clientOpId,
             files: draft.files,
           );
-      state = state.copyWith(
-        pendingDrafts: state.pendingDrafts
-            .where((d) => d.clientOpId != clientOpId)
-            .toList(growable: false),
-      );
+      final remaining = state.pendingDrafts
+          .where((d) => d.clientOpId != clientOpId)
+          .toList(growable: false);
+      state = state.copyWith(pendingDrafts: remaining);
+      await _persistPending(remaining);
       if (state.projectId == draft.projectId) {
         _upsertRecord(created);
         await refresh(projectId: draft.projectId, silent: true);
@@ -500,11 +529,26 @@ class RecordController extends Notifier<RecordListState> {
   }
 
   void discardPendingDraft(String clientOpId) {
-    state = state.copyWith(
-      pendingDrafts: state.pendingDrafts
-          .where((d) => d.clientOpId != clientOpId)
-          .toList(growable: false),
-    );
+    final remaining = state.pendingDrafts
+        .where((d) => d.clientOpId != clientOpId)
+        .toList(growable: false);
+    state = state.copyWith(pendingDrafts: remaining);
+    _persistPending(remaining);
+  }
+
+  Future<({int succeeded, int failed})> retryAllPendingDrafts() async {
+    final targets = List<PendingRecordDraft>.from(state.currentProjectPending);
+    var ok = 0;
+    var fail = 0;
+    for (final d in targets) {
+      final err = await retryPendingDraft(d.clientOpId);
+      if (err == null) {
+        ok++;
+      } else {
+        fail++;
+      }
+    }
+    return (succeeded: ok, failed: fail);
   }
 
   Future<SiteRecord> updateRecord({

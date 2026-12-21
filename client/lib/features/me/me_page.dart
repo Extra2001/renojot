@@ -2,8 +2,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
+import 'package:renojot/core/export/file_downloader.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
+import 'package:renojot/data/repositories/ops_repository.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
@@ -63,6 +65,78 @@ class MePage extends ConsumerWidget {
             .showSnackBar(SnackBar(content: Text(e.message)));
       }
     }
+  }
+
+  Future<void> _exportBinary(
+    BuildContext context,
+    WidgetRef ref, {
+    required Future<Uint8List> Function() loader,
+    required String filename,
+    required String mimeType,
+  }) async {
+    try {
+      final bytes = await loader();
+      final msg = await saveExportedFile(
+        filename: filename,
+        bytes: bytes,
+        mimeType: mimeType,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
+      }
+    } on AppError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('导出文件失败，请稍后重试')));
+      }
+    }
+  }
+
+  Future<void> _showPrivacyDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('隐私与数据说明'),
+        content: const SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '1. 数据归属：你在「新家记」中录入的预算、采购清单、账本流水、合同与现场照片均仅属于对应装修项目，默认仅家庭成员可见。',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '2. 照片保护：所有上传的照片和 PDF 均受成员权限保护，不对外公开链接；成员被移除后，原有访问权限立即失效。',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '3. 外部协作隔离：邀请工长、设计师或访客时，对方仅能查看明确共享的施工与整改内容，无法查看家庭价格、预算、合同与私密笔记。',
+                ),
+                SizedBox(height: 10),
+                Text(
+                  '4. 随时带走与删除：家庭成员可随时导出表格（XLSX）或包含全部原图的完整档案包（ZIP）；项目所有者可随时转让或彻底删除项目，本人亦可验证密码后注销账号。',
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('我知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   bool _canRemove(ProjectSummary activeProject, ProjectMember member) {
@@ -306,17 +380,50 @@ class MePage extends ConsumerWidget {
                   ),
                 ),
               ),
+
               if (activeProject != null) ...[
                 const SizedBox(height: 20),
-                Text('数据导出', style: tt.titleMedium),
+                Text('数据导出与备份', style: tt.titleMedium),
                 const SizedBox(height: 8),
                 Card.outlined(
                   child: Column(
                     children: [
                       if (isFamily) ...[
                         ListTile(
+                          leading: const Icon(Icons.grid_on_outlined),
+                          title: const Text('导出完整项目表格（XLSX）'),
+                          subtitle: const Text('包含预算总览、采购清单、账本流水与施工验收'),
+                          trailing: const Icon(Icons.download_outlined),
+                          onTap: () => _exportBinary(
+                            context,
+                            ref,
+                            loader: () => ref
+                                .read(opsRepositoryProvider)
+                                .downloadProjectXlsx(activeProject.id),
+                            filename: '${activeProject.name}-完整表格.xlsx',
+                            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.folder_zip_outlined),
+                          title: const Text('导出完整项目档案（ZIP，含全部原图）'),
+                          subtitle: const Text('含表格、结构化备份清单与所有受保护原始照片附件'),
+                          trailing: const Icon(Icons.download_outlined),
+                          onTap: () => _exportBinary(
+                            context,
+                            ref,
+                            loader: () => ref
+                                .read(opsRepositoryProvider)
+                                .downloadProjectArchiveZip(activeProject.id),
+                            filename: '${activeProject.name}-完整档案.zip',
+                            mimeType: 'application/zip',
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
                           leading: const Icon(Icons.table_chart_outlined),
-                          title: const Text('导出采购清单（CSV）'),
+                          title: const Text('复制采购清单（CSV）'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             try {
@@ -341,7 +448,7 @@ class MePage extends ConsumerWidget {
                         const Divider(height: 1),
                         ListTile(
                           leading: const Icon(Icons.receipt_long_outlined),
-                          title: const Text('导出账本流水（CSV）'),
+                          title: const Text('复制账本流水（CSV）'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () async {
                             try {
@@ -367,7 +474,7 @@ class MePage extends ConsumerWidget {
                       ],
                       ListTile(
                         leading: const Icon(Icons.fact_check_outlined),
-                        title: const Text('导出阶段施工报告（CSV）'),
+                        title: const Text('复制阶段施工报告（CSV）'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
                           try {
@@ -393,10 +500,546 @@ class MePage extends ConsumerWidget {
                   ),
                 ),
               ],
+
+              // 家庭成员可见项目空间与管理
+              if (activeProject != null && isFamily) ...[
+                const SizedBox(height: 20),
+                Text('项目空间与管理', style: tt.titleMedium),
+                const SizedBox(height: 8),
+                Card.outlined(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.storage_outlined),
+                        title: const Text('附件存储容量'),
+                        subtitle: const Text('查看当前项目已上传照片和 PDF 占用空间'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => _QuotaDialog(
+                            projectId: activeProject.id,
+                            projectName: activeProject.name,
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.history_outlined),
+                        title: const Text('关键操作记录'),
+                        subtitle: const Text('查看项目导出与所有权变更轨迹'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) =>
+                              _AuditLogsDialog(projectId: activeProject.id),
+                        ),
+                      ),
+                      if (activeProject.isOwner) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.swap_horiz),
+                          title: const Text('转让项目所有权'),
+                          subtitle: const Text('移交给本项目的一位家庭管理员'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showDialog<void>(
+                            context: context,
+                            builder: (_) => _TransferOwnershipDialog(
+                              project: activeProject,
+                              familyAdmins: projState.members
+                                  .where((m) => m.role == 'family_admin')
+                                  .toList(growable: false),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: Icon(
+                            Icons.delete_forever_outlined,
+                            color: cs.error,
+                          ),
+                          title: Text(
+                            '删除当前项目',
+                            style: TextStyle(color: cs.error),
+                          ),
+                          subtitle: const Text('永久删除本项目所有记录、照片与账本，建议先导出档案'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showDialog<void>(
+                            context: context,
+                            builder: (_) =>
+                                _DeleteProjectDialog(project: activeProject),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 20),
+              Text('隐私与账号安全', style: tt.titleMedium),
+              const SizedBox(height: 8),
+              Card.outlined(
+                child: Column(
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.privacy_tip_outlined),
+                      title: const Text('隐私与数据说明'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _showPrivacyDialog(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(
+                        Icons.person_remove_outlined,
+                        color: cs.error,
+                      ),
+                      title: Text('注销账号', style: TextStyle(color: cs.error)),
+                      subtitle: const Text('验证登录密码后注销本人账号（名下项目须先转让或删除）'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => const _DeleteAccountDialog(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _QuotaDialog extends ConsumerStatefulWidget {
+  const _QuotaDialog({required this.projectId, required this.projectName});
+  final String projectId;
+  final String projectName;
+
+  @override
+  ConsumerState<_QuotaDialog> createState() => _QuotaDialogState();
+}
+
+class _QuotaDialogState extends ConsumerState<_QuotaDialog> {
+  ProjectQuota? _quota;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final q = await ref
+          .read(opsRepositoryProvider)
+          .getProjectQuota(widget.projectId);
+      if (mounted) setState(() => _quota = q);
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('附件存储容量 · ${widget.projectName}'),
+      content: SizedBox(
+        width: 380,
+        child: _error != null
+            ? Text(_error!)
+            : _quota == null
+            ? const SizedBox(
+                height: 64,
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LinearProgressIndicator(value: _quota!.ratio),
+                  const SizedBox(height: 12),
+                  Text(
+                    '已使用：${_formatBytes(_quota!.usedBytes)} / ${_formatBytes(_quota!.limitBytes)}',
+                  ),
+                  const SizedBox(height: 4),
+                  Text('当前共有 ${_quota!.fileCount} 个受保护附件文件'),
+                ],
+              ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AuditLogsDialog extends ConsumerStatefulWidget {
+  const _AuditLogsDialog({required this.projectId});
+  final String projectId;
+
+  @override
+  ConsumerState<_AuditLogsDialog> createState() => _AuditLogsDialogState();
+}
+
+class _AuditLogsDialogState extends ConsumerState<_AuditLogsDialog> {
+  List<AuditLogEntry>? _items;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final list = await ref
+          .read(opsRepositoryProvider)
+          .listAuditLogs(widget.projectId);
+      if (mounted) setState(() => _items = list);
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('关键操作记录'),
+      content: SizedBox(
+        width: 460,
+        height: 360,
+        child: _error != null
+            ? Center(child: Text(_error!))
+            : _items == null
+            ? const Center(child: CircularProgressIndicator())
+            : _items!.isEmpty
+            ? const Center(child: Text('暂无关键操作记录'))
+            : ListView.separated(
+                itemCount: _items!.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final log = _items![i];
+                  return ListTile(
+                    dense: true,
+                    title: Text('${log.actorName} · ${log.actionLabel}'),
+                    subtitle: Text(
+                      '${log.detail}\n${formatLocalDateTime(log.created)}',
+                    ),
+                    isThreeLine: true,
+                  );
+                },
+              ),
+      ),
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TransferOwnershipDialog extends ConsumerStatefulWidget {
+  const _TransferOwnershipDialog({
+    required this.project,
+    required this.familyAdmins,
+  });
+
+  final ProjectSummary project;
+  final List<ProjectMember> familyAdmins;
+
+  @override
+  ConsumerState<_TransferOwnershipDialog> createState() =>
+      _TransferOwnershipDialogState();
+}
+
+class _TransferOwnershipDialogState
+    extends ConsumerState<_TransferOwnershipDialog> {
+  String _selectedMemberId = '';
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.familyAdmins.isNotEmpty) {
+      _selectedMemberId = widget.familyAdmins.first.id;
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_selectedMemberId.isEmpty) {
+      setState(() => _error = '请先邀请至少一位家庭管理员加入项目');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(opsRepositoryProvider)
+          .transferOwnership(
+            projectId: widget.project.id,
+            targetMemberId: _selectedMemberId,
+          );
+      await ref
+          .read(projectControllerProvider.notifier)
+          .loadProjects(preferProjectId: widget.project.id);
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('项目所有权已转让')));
+      }
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('转让项目 · ${widget.project.name}'),
+      content: SizedBox(
+        width: 420,
+        child: widget.familyAdmins.isEmpty
+            ? const Text('当前项目还没有其他家庭管理员，请先邀请家人作为「家庭管理员」加入后再转让。')
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('转让后，对方将成为新的项目所有者，你的角色将调整为家庭管理员。'),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedMemberId,
+                    decoration: const InputDecoration(
+                      labelText: '接收所有权的家庭管理员',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final m in widget.familyAdmins)
+                        DropdownMenuItem(value: m.id, child: Text(m.name)),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _selectedMemberId = v ?? ''),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _error!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        if (widget.familyAdmins.isNotEmpty)
+          FilledButton(
+            onPressed: _busy ? null : _submit,
+            child: Text(_busy ? '处理中...' : '确认转让'),
+          ),
+      ],
+    );
+  }
+}
+
+class _DeleteProjectDialog extends ConsumerStatefulWidget {
+  const _DeleteProjectDialog({required this.project});
+  final ProjectSummary project;
+
+  @override
+  ConsumerState<_DeleteProjectDialog> createState() =>
+      _DeleteProjectDialogState();
+}
+
+class _DeleteProjectDialogState extends ConsumerState<_DeleteProjectDialog> {
+  final _confirmCtrl = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_confirmCtrl.text.trim() != widget.project.name.trim()) {
+      setState(() => _error = '请输入完整的项目名称「${widget.project.name}」以确认');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final dialogRoute = ModalRoute.of(context);
+    try {
+      await ref
+          .read(opsRepositoryProvider)
+          .deleteProject(
+            projectId: widget.project.id,
+            confirmName: _confirmCtrl.text.trim(),
+          );
+      await ref.read(projectControllerProvider.notifier).loadProjects();
+      if (mounted &&
+          (dialogRoute?.isActive ?? false) &&
+          Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('永久删除项目'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '此操作将永久删除「${widget.project.name}」的全部记录、照片附件、采购清单与账本，无法恢复。建议先导出完整项目档案。',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _confirmCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: '请输入项目名称确认',
+                hintText: widget.project.name,
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: Text(_busy ? '删除中...' : '永久删除'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteAccountDialog extends ConsumerStatefulWidget {
+  const _DeleteAccountDialog();
+
+  @override
+  ConsumerState<_DeleteAccountDialog> createState() =>
+      _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
+  final _pwdCtrl = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _pwdCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_pwdCtrl.text.isEmpty) {
+      setState(() => _error = '请输入当前登录密码');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final dialogRoute = ModalRoute.of(context);
+    try {
+      await ref
+          .read(authControllerProvider.notifier)
+          .deleteAccount(_pwdCtrl.text);
+      if (mounted &&
+          (dialogRoute?.isActive ?? false) &&
+          Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('注销当前账号'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('注销后，你的个人账号与本机缓存将被清除，且无法再登录。如果你仍是某项目的所有者，请先转让或删除该项目。'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _pwdCtrl,
+              obscureText: true,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: '当前登录密码',
+                border: const OutlineInputBorder(),
+                errorText: _error,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: Text(_busy ? '处理中...' : '确认注销'),
+        ),
+      ],
     );
   }
 }

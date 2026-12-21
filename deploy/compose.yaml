@@ -1,0 +1,25 @@
+services:
+  renojot:
+    build: ../server
+    restart: on-failure:3
+    ports:
+      - "127.0.0.1:${RENOJOT_PORT:-8090}:8090"
+    cpus: "${RENOJOT_CPUS:-0.25}"
+    mem_limit: "${RENOJOT_MEMORY:-256m}"
+    memswap_limit: "${RENOJOT_MEMORY:-256m}"
+    environment:
+      GOMEMLIMIT: "${GOMEMLIMIT:-160MiB}"
+      RENOJOT_REGISTRATION_MODE: "${RENOJOT_REGISTRATION_MODE:-closed}"
+      RENOJOT_MAX_PROJECT_STORAGE_MB: "${RENOJOT_MAX_PROJECT_STORAGE_MB:-500}"
+    volumes:
+      - data:/data
+    # /work stays on the writable disk layer. A tmpfs would charge the
+    # complete archive to memory and defeat the container memory limit.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+volumes:
+  data:

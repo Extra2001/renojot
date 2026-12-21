@@ -1,16 +1,9 @@
 package export
 
 import (
-	"archive/zip"
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/Extra2001/renojot/server/internal/authz"
 	"github.com/Extra2001/renojot/server/internal/finance"
@@ -54,136 +47,6 @@ func handleExportProjectXLSX(e *core.RequestEvent) error {
 	e.Response.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	e.Response.Header().Set("Content-Disposition", `attachment; filename="renojot-project.xlsx"`)
 	_, err = e.Response.Write(xlsxBytes)
-	return err
-}
-
-type archiveManifestEntry struct {
-	Path      string `json:"path"`
-	SizeBytes int64  `json:"sizeBytes"`
-	SHA256    string `json:"sha256"`
-}
-
-func handleExportProjectArchive(e *core.RequestEvent) error {
-	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
-		return err
-	}
-
-	proj, err := e.App.FindRecordById("projects", projectID)
-	if err != nil {
-		return e.NotFoundError("项目不存在", nil)
-	}
-
-	xlsxBytes, err := buildProjectWorkbook(e.App, projectID)
-	if err != nil {
-		return e.InternalServerError("生成项目表格失败", err)
-	}
-
-	snapshotBytes, atts, err := buildProjectJSONSnapshot(e.App, proj)
-	if err != nil {
-		return e.InternalServerError("生成项目数据快照失败", err)
-	}
-
-	fsys, err := e.App.NewFilesystem()
-	if err != nil {
-		return e.InternalServerError("读取附件存储失败", err)
-	}
-	defer fsys.Close()
-
-	var zipBuf bytes.Buffer
-	zw := zip.NewWriter(&zipBuf)
-	manifest := make([]archiveManifestEntry, 0, len(atts)+2)
-
-	addFile := func(name string, data []byte) error {
-		w, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		if _, err := w.Write(data); err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		manifest = append(manifest, archiveManifestEntry{
-			Path:      name,
-			SizeBytes: int64(len(data)),
-			SHA256:    hex.EncodeToString(sum[:]),
-		})
-		return nil
-	}
-
-	if err := addFile("project.xlsx", xlsxBytes); err != nil {
-		return e.InternalServerError("写入工作簿失败", err)
-	}
-	if err := addFile("data/snapshot.json", snapshotBytes); err != nil {
-		return e.InternalServerError("写入数据快照失败", err)
-	}
-
-	// 将每张受保护原图/PDF 按真实存储键读出并打入档案包，保持原始字节完整
-	usedNames := make(map[string]int)
-	for _, att := range atts {
-		storedName := att.GetString("file")
-		if storedName == "" {
-			continue
-		}
-		key := att.BaseFilesPath() + "/" + storedName
-		reader, err := fsys.GetReader(key)
-		if err != nil {
-			return e.InternalServerError("读取受保护附件文件失败，档案不完整已中止导出", err)
-		}
-		rawBytes, readErr := io.ReadAll(reader)
-		_ = reader.Close()
-		if readErr != nil {
-			return e.InternalServerError("读取受保护附件字节失败", readErr)
-		}
-
-		orig := filepath.Base(strings.TrimSpace(att.GetString("originalName")))
-		if orig == "" || orig == "." || orig == "/" {
-			orig = storedName
-		}
-		basePath := fmt.Sprintf("attachments/%s_%s", att.Id, orig)
-		if c := usedNames[basePath]; c > 0 {
-			basePath = fmt.Sprintf("attachments/%s_%d_%s", att.Id, c, orig)
-		}
-		usedNames[basePath]++
-
-		if err := addFile(basePath, rawBytes); err != nil {
-			return e.InternalServerError("写入附件到档案失败", err)
-		}
-	}
-
-	manifestPayload := map[string]any{
-		"projectId":       proj.Id,
-		"projectName":     proj.GetString("name"),
-		"exportedAt":      time.Now().UTC().Format(time.RFC3339),
-		"exportedBy":      authz.DisplayNameForUser(e.Auth),
-		"attachmentCount": len(atts),
-		"files":           manifest,
-	}
-	manifestBytes, _ := json.MarshalIndent(manifestPayload, "", "  ")
-	if w, err := zw.Create("manifest.json"); err != nil {
-		return e.InternalServerError("写入档案清单失败", err)
-	} else if _, err := w.Write(manifestBytes); err != nil {
-		return e.InternalServerError("写入档案清单失败", err)
-	}
-
-	if err := zw.Close(); err != nil {
-		return e.InternalServerError("封包项目档案失败", err)
-	}
-
-	ops.WriteAuditLog(
-		e.App,
-		projectID,
-		e.Auth.Id,
-		authz.DisplayNameForUser(e.Auth),
-		"export_archive",
-		"project",
-		projectID,
-		fmt.Sprintf("导出完整项目档案（含 %d 个原始附件）", len(atts)),
-	)
-
-	e.Response.Header().Set("Content-Type", "application/zip")
-	e.Response.Header().Set("Content-Disposition", `attachment; filename="renojot-archive.zip"`)
-	_, err = e.Response.Write(zipBuf.Bytes())
 	return err
 }
 

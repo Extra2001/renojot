@@ -2,8 +2,15 @@
 
 ## 当前阶段
 
-- **M5 稳定性专项**已完成本地开发与下列验证，基线为 `551e46d`，服务端版本为 `0.5.0-m5`。未发布，仍需验证生产配置。
+- **M6 低资源部署** 已完成本地开发与隔离实测，基线 `9b5919c`，服务端 `0.6.0-m6`。未部署生产，客户端未变更。
 - **项目命名**：新家记 · RenoJot（GitHub `Extra2001/renojot`，Flutter `renojot`，Android/iOS ID `com.extra2001.renojot`，Go Module `github.com/Extra2001/renojot/server`，服务端程序 `renojot-server`，默认数据目录 `renojot-data`）。
+
+## M6 低资源部署（2026-12-22）
+
+- 记录与追加附件使用 2 MiB 表单文件内存阈值，读取文件头后流式保存，配额在事务内按去重后的新增量计算。CSV 上传逐行读取。两处附件请求上限统一至 181 MiB。归档写入临时磁盘，完成校验后再发送，全局同时仅允许一个任务。
+- [实测报告](docs/PERFORMANCE-M6.md) 和 [122 行原始汇总](docs/PERFORMANCE-M6.csv) 覆盖四组 Docker cgroup v2 限制与两次单独复测。128 MiB 与 256 MiB 在 0.25 核下均完成 2 GiB 归档。新版 0 次 OOM、951/951 次原件校验匹配、临时目录无残留。旧版出现 13 次 OOM 终止。
+- [部署示例](deploy/compose.yaml) 默认 256 MiB、0.25 核、GOMEMLIMIT=160MiB。目标组静置 10 分钟后 RSS 13.80 MiB，日常 P95 为 76.27 ms，两人各传 20 MiB 的峰值 RSS 46.34 MiB。并发上传比基线多用 641 ms。大归档时文件缓存可触及容器上限，需预留临时磁盘并错峰运行。
+- 本轮通过 gofmt、go vet、17 组 Go 测试、单独竞态检测、正式构建和备份恢复演练。验证 Compose 健康检查、限额与重建持久性、Nginx 语法、128 MiB 下 9 × 20 MiB 上传、磁盘不足返回 507。未在真实 2C2G 共用主机验证其他业务延迟或多日运行。
 
 ## M5 离线收尾（2026-12-21）
 
@@ -101,6 +108,8 @@ cd client && dart format lib test && flutter analyze && flutter test && flutter 
 4. **离线存储** 使用 SQLite 与私有原件文件或 IndexedDB。SharedPreferences 仅作为旧版草稿迁移来源。
 
 ## 下一条任务
+
+- 在同规格隔离环境核对共享磁盘压力、同机业务 P95、端到端大包下载和多日运行表现。
 
 - 使用正式服务域名、长期签名配置与 SMTP 完成发布前验证，在生产主机做首次隔离恢复演练。
 - 补充真实相机拍照、进程回收和其他原生平台验证。

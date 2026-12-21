@@ -1,6 +1,7 @@
 package items
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/csv"
 	"fmt"
@@ -37,10 +38,15 @@ type CSVPreviewResult struct {
 // ParsePurchaseCSV parses UTF-8 CSV (with optional BOM) into normalized rows.
 // Empty prices stay nil (never filled with 0). Payments are NOT auto-imported from CSV.
 func ParsePurchaseCSV(raw []byte, existingSourceRowIDs map[string]bool) (*CSVPreviewResult, error) {
-	// Strip UTF-8 BOM if present
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	return parsePurchaseCSV(bytes.NewReader(raw), existingSourceRowIDs)
+}
 
-	r := csv.NewReader(bytes.NewReader(raw))
+func parsePurchaseCSV(src io.Reader, existingSourceRowIDs map[string]bool) (*CSVPreviewResult, error) {
+	input := bufio.NewReader(src)
+	if head, _ := input.Peek(3); string(head) == "\xef\xbb\xbf" {
+		input.Discard(3)
+	}
+	r := csv.NewReader(input)
 	r.FieldsPerRecord = -1
 	r.TrimLeadingSpace = true
 

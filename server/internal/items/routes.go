@@ -13,6 +13,7 @@ import (
 
 	"github.com/Extra2001/renojot/server/internal/authz"
 	"github.com/Extra2001/renojot/server/internal/finance"
+	"github.com/Extra2001/renojot/server/internal/upload"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -38,8 +39,8 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.POST("/projects/{id}/record-links", handleCreateRecordLink)
 	authed.DELETE("/projects/{id}/record-links/{linkId}", handleDeleteRecordLink)
 
-	authed.POST("/projects/{id}/items/import-csv/preview", handlePreviewCSV)
-	authed.POST("/projects/{id}/items/import-csv/commit", handleCommitCSV)
+	authed.POST("/projects/{id}/items/import-csv/preview", handlePreviewCSV).Bind(upload.Limit(5 << 20))
+	authed.POST("/projects/{id}/items/import-csv/commit", handleCommitCSV).Bind(upload.Limit(5 << 20))
 	authed.GET("/projects/{id}/export/items.csv", handleExportItemsCSV)
 }
 
@@ -923,24 +924,26 @@ type csvPayloadReq struct {
 	CSVText string `json:"csvText"`
 }
 
-func extractCSVBytes(e *core.RequestEvent) ([]byte, error) {
-	ct := e.Request.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		if err := e.Request.ParseMultipartForm(4 * 1024 * 1024); err != nil {
+func openCSV(e *core.RequestEvent) (io.ReadCloser, error) {
+	if strings.HasPrefix(e.Request.Header.Get("Content-Type"), "multipart/form-data") {
+		if err := e.Request.ParseMultipartForm(upload.Memory); err != nil {
 			return nil, errors.New("上传表单解析失败")
 		}
-		f, _, err := e.Request.FormFile("file")
+		f, h, err := e.Request.FormFile("file")
 		if err != nil {
 			return nil, errors.New("请选择 UTF-8 CSV 文件")
 		}
-		defer f.Close()
-		return io.ReadAll(io.LimitReader(f, 4*1024*1024))
+		if h.Size > 4<<20 {
+			f.Close()
+			return nil, errors.New("CSV 文件不能超过 4 MiB")
+		}
+		return f, nil
 	}
 	var req csvPayloadReq
 	if err := e.BindBody(&req); err != nil || strings.TrimSpace(req.CSVText) == "" {
 		return nil, errors.New("请提供有效的 UTF-8 CSV 内容")
 	}
-	return []byte(req.CSVText), nil
+	return io.NopCloser(strings.NewReader(req.CSVText)), nil
 }
 
 func existingSourceRowSet(app core.App, projectID string) map[string]bool {
@@ -960,11 +963,12 @@ func handlePreviewCSV(e *core.RequestEvent) error {
 	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
-	raw, err := extractCSVBytes(e)
+	raw, err := openCSV(e)
 	if err != nil {
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_csv", err.Error(), nil)
 	}
-	preview, err := ParsePurchaseCSV(raw, existingSourceRowSet(e.App, projectID))
+	defer raw.Close()
+	preview, err := parsePurchaseCSV(raw, existingSourceRowSet(e.App, projectID))
 	if err != nil {
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_csv", err.Error(), nil)
 	}
@@ -976,15 +980,16 @@ func handleCommitCSV(e *core.RequestEvent) error {
 	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
-	raw, err := extractCSVBytes(e)
+	raw, err := openCSV(e)
 	if err != nil {
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_csv", err.Error(), nil)
 	}
 
+	defer raw.Close()
 	var importedCount, skippedDuplicates, errorCount int
 	err = e.App.RunInTransaction(func(txApp core.App) error {
 		existing := existingSourceRowSet(txApp, projectID)
-		preview, parseErr := ParsePurchaseCSV(raw, existing)
+		preview, parseErr := parsePurchaseCSV(raw, existing)
 		if parseErr != nil {
 			return parseErr
 		}

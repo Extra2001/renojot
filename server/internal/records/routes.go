@@ -15,6 +15,7 @@ import (
 
 	"github.com/Extra2001/renojot/server/internal/authz"
 	"github.com/Extra2001/renojot/server/internal/ops"
+	"github.com/Extra2001/renojot/server/internal/upload"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -24,6 +25,8 @@ import (
 const (
 	defaultMaxUploadBytes int64 = 20 * 1024 * 1024
 	maxFilesPerRequest          = 9
+	// 9 full originals plus 1 MiB for multipart headers and record fields.
+	maxFormBytes = defaultMaxUploadBytes*maxFilesPerRequest + (1 << 20)
 )
 
 var allowedMimeTypes = map[string]bool{
@@ -42,10 +45,10 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.Bind(apis.RequireAuth("users"))
 
 	authed.GET("/projects/{id}/records", handleListRecords)
-	authed.POST("/projects/{id}/records", handleCreateRecord)
+	authed.POST("/projects/{id}/records", handleCreateRecord).Bind(upload.Limit(maxFormBytes))
 	authed.GET("/projects/{id}/records/{recordId}", handleGetRecord)
 	authed.PATCH("/projects/{id}/records/{recordId}", handleUpdateRecord)
-	authed.POST("/projects/{id}/records/{recordId}/attachments", handleAddAttachments)
+	authed.POST("/projects/{id}/records/{recordId}/attachments", handleAddAttachments).Bind(upload.Limit(maxFormBytes))
 }
 
 func handleListRecords(e *core.RequestEvent) error {
@@ -172,9 +175,10 @@ func handleCreateRecord(e *core.RequestEvent) error {
 
 	ct := e.Request.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
-		maxBytes := maxUploadBytes()
-		if err := e.Request.ParseMultipartForm(maxBytes * maxFilesPerRequest); err != nil {
-			return authz.WriteError(e, http.StatusBadRequest, "invalid_multipart", "上传表单解析失败", nil)
+		var problem *uploadProblem
+		uploads, problem = parseUploads(e.Request)
+		if problem != nil {
+			return problem.write(e)
 		}
 		content = strings.TrimSpace(e.Request.FormValue("content"))
 		roomName = strings.TrimSpace(e.Request.FormValue("roomName"))
@@ -183,30 +187,6 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		visibility = strings.TrimSpace(e.Request.FormValue("visibility"))
 		clientOpID = strings.TrimSpace(e.Request.FormValue("clientOpId"))
 
-		var fileHeaders []*multipart.FileHeader
-		if e.Request.MultipartForm != nil {
-			fileHeaders = append(fileHeaders, e.Request.MultipartForm.File["files"]...)
-			fileHeaders = append(fileHeaders, e.Request.MultipartForm.File["file"]...)
-		}
-		if len(fileHeaders) > maxFilesPerRequest {
-			return authz.WriteError(e, http.StatusBadRequest, "too_many_files", "单次最多上传 9 个附件", nil)
-		}
-		for _, fh := range fileHeaders {
-			u, status, code, msg := validateMultipartFile(fh, maxBytes)
-			if code != "" {
-				return authz.WriteError(e, status, code, msg, nil)
-			}
-			uploads = append(uploads, u)
-		}
-		if len(uploads) > 0 {
-			var addBytes int64
-			for _, u := range uploads {
-				addBytes += u.SizeBytes
-			}
-			if _, exceeded, qErr := ops.CheckProjectQuota(e.App, projectID, addBytes); qErr == nil && exceeded {
-				return authz.WriteError(e, http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "当前项目附件空间已达上限，请导出备份或清理后再上传", nil)
-			}
-		}
 	} else {
 		var req createRecordJSONReq
 		if err := e.BindBody(&req); err != nil {
@@ -275,6 +255,9 @@ func handleCreateRecord(e *core.RequestEvent) error {
 			}
 		}
 
+		if err := checkQuota(txApp, projectID, uploads); err != nil {
+			return err
+		}
 		recCol, err := txApp.FindCollectionByNameOrId("records")
 		if err != nil {
 			return err
@@ -300,6 +283,9 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		}
 
 		for idx, u := range uploads {
+			if err := e.Request.Context().Err(); err != nil {
+				return err
+			}
 			att := core.NewRecord(attCol)
 			att.Set("project", projectID)
 			att.Set("record", rec.Id)
@@ -317,9 +303,12 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		}
 
 		savedRecord = rec
-		return nil
+		return e.Request.Context().Err()
 	})
 	if err != nil {
+		if errors.Is(err, errQuota) {
+			return quotaError(e)
+		}
 		// 并发重试撞唯一索引时再查一次返回幂等结果
 		if clientOpID != "" {
 			if existing, findErr := e.App.FindFirstRecordByFilter(
@@ -488,37 +477,14 @@ func handleAddAttachments(e *core.RequestEvent) error {
 		return e.ForbiddenError("访客仅可查看共享施工内容", nil)
 	}
 
-	maxBytes := maxUploadBytes()
-	if err := e.Request.ParseMultipartForm(maxBytes * maxFilesPerRequest); err != nil {
-		return authz.WriteError(e, http.StatusBadRequest, "invalid_multipart", "上传表单解析失败", nil)
+	uploads, problem := parseUploads(e.Request)
+	if problem != nil {
+		return problem.write(e)
 	}
-	clientOpID := strings.TrimSpace(e.Request.FormValue("clientOpId"))
-
-	var fileHeaders []*multipart.FileHeader
-	if e.Request.MultipartForm != nil {
-		fileHeaders = append(fileHeaders, e.Request.MultipartForm.File["files"]...)
-		fileHeaders = append(fileHeaders, e.Request.MultipartForm.File["file"]...)
-	}
-	if len(fileHeaders) == 0 {
+	if len(uploads) == 0 {
 		return authz.WriteError(e, http.StatusBadRequest, "missing_file", "请选择要上传的图片或 PDF 文件", nil)
 	}
-	if len(fileHeaders) > maxFilesPerRequest {
-		return authz.WriteError(e, http.StatusBadRequest, "too_many_files", "单次最多上传 9 个附件", nil)
-	}
-
-	uploads := make([]validatedUpload, 0, len(fileHeaders))
-	var addBytes int64
-	for _, fh := range fileHeaders {
-		u, status, code, msg := validateMultipartFile(fh, maxBytes)
-		if code != "" {
-			return authz.WriteError(e, status, code, msg, nil)
-		}
-		addBytes += u.SizeBytes
-		uploads = append(uploads, u)
-	}
-	if _, exceeded, qErr := ops.CheckProjectQuota(e.App, projectID, addBytes); qErr == nil && exceeded {
-		return authz.WriteError(e, http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "当前项目附件空间已达上限，请导出备份或清理后再上传", nil)
-	}
+	clientOpID := strings.TrimSpace(e.Request.FormValue("clientOpId"))
 
 	var updatedRec *core.Record
 	err = e.App.RunInTransaction(func(txApp core.App) error {
@@ -534,19 +500,36 @@ func handleAddAttachments(e *core.RequestEvent) error {
 			return err
 		}
 
+		var fresh []validatedUpload
+		var keys []string
 		for idx, u := range uploads {
 			opKey := ""
 			if clientOpID != "" {
 				opKey = clientOpID + "#" + strconv.Itoa(idx)
-				if existing, err := txApp.FindFirstRecordByFilter(
-					"attachments",
+				existing, lookupErr := txApp.FindFirstRecordByFilter("attachments",
 					"project = {:project} && createdBy = {:user} && clientOpId = {:opId}",
-					dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": opKey},
-				); err == nil && existing != nil {
+					dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": opKey})
+				if lookupErr == nil && existing != nil {
 					continue
 				}
+				if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+					return lookupErr
+				}
 			}
-
+			fresh = append(fresh, u)
+			keys = append(keys, opKey)
+		}
+		if len(fresh) == 0 {
+			updatedRec = rec
+			return nil
+		}
+		if err := checkQuota(txApp, projectID, fresh); err != nil {
+			return err
+		}
+		for i, u := range fresh {
+			if err := e.Request.Context().Err(); err != nil {
+				return err
+			}
 			att := core.NewRecord(attCol)
 			att.Set("project", projectID)
 			att.Set("record", rec.Id)
@@ -555,7 +538,7 @@ func handleAddAttachments(e *core.RequestEvent) error {
 			att.Set("mimeType", u.MimeType)
 			att.Set("sizeBytes", u.SizeBytes)
 			att.Set("originalName", u.OriginalName)
-			att.Set("clientOpId", opKey)
+			att.Set("clientOpId", keys[i])
 			if err := txApp.Save(att); err != nil {
 				return err
 			}
@@ -566,9 +549,12 @@ func handleAddAttachments(e *core.RequestEvent) error {
 			return err
 		}
 		updatedRec = rec
-		return nil
+		return e.Request.Context().Err()
 	})
 	if err != nil {
+		if errors.Is(err, errQuota) {
+			return quotaError(e)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return e.NotFoundError("记录不存在或无权访问", nil)
 		}
@@ -580,6 +566,67 @@ func handleAddAttachments(e *core.RequestEvent) error {
 		return e.InternalServerError("读取更新后记录失败", err)
 	}
 	return e.JSON(http.StatusCreated, dto)
+}
+
+var errQuota = errors.New("storage quota exceeded")
+
+func quotaError(e *core.RequestEvent) error {
+	return authz.WriteError(e, http.StatusRequestEntityTooLarge, "storage_quota_exceeded", "当前项目附件空间已达上限，请导出备份或清理后再上传", nil)
+}
+
+// Count only new attachments, after deduplication and inside the write transaction.
+func checkQuota(app core.App, pid string, uploads []validatedUpload) error {
+	if len(uploads) == 0 {
+		return nil
+	}
+	var total int64
+	for _, u := range uploads {
+		total += u.SizeBytes
+	}
+	_, exceeded, err := ops.CheckProjectQuota(app, pid, total)
+	if err != nil {
+		return err
+	}
+	if exceeded {
+		return errQuota
+	}
+	return nil
+}
+
+type uploadProblem struct {
+	status        int
+	code, message string
+}
+
+func (p *uploadProblem) write(e *core.RequestEvent) error {
+	return authz.WriteError(e, p.status, p.code, p.message, nil)
+}
+
+func parseUploads(r *http.Request) ([]validatedUpload, *uploadProblem) {
+	if err := r.ParseMultipartForm(upload.Memory); err != nil {
+		if errors.Is(err, apis.ErrRequestEntityTooLarge) {
+			return nil, &uploadProblem{413, "request_too_large", "上传请求超过总大小限制"}
+		}
+		return nil, &uploadProblem{400, "invalid_multipart", "上传表单解析失败"}
+	}
+	for field := range r.MultipartForm.File {
+		if field != "file" && field != "files" {
+			return nil, &uploadProblem{400, "invalid_multipart", "未知附件字段"}
+		}
+	}
+	headers := append(r.MultipartForm.File["files"], r.MultipartForm.File["file"]...)
+	if len(headers) > maxFilesPerRequest {
+		return nil, &uploadProblem{400, "too_many_files", "单次最多上传 9 个附件"}
+	}
+	var uploads []validatedUpload
+	for _, fh := range headers {
+		u, status, code, msg := validateMultipartFile(fh, maxUploadBytes())
+		if code != "" {
+			return nil, &uploadProblem{status, code, msg}
+		}
+		uploads = append(uploads, u)
+	}
+	return uploads, nil
 }
 
 func validateMultipartFile(fh *multipart.FileHeader, maxBytes int64) (validatedUpload, int, string, string) {
@@ -596,15 +643,12 @@ func validateMultipartFile(fh *multipart.FileHeader, maxBytes int64) (validatedU
 	}
 	defer src.Close()
 
-	data, err := io.ReadAll(io.LimitReader(src, maxBytes+1))
-	if err != nil {
+	var head [512]byte
+	n, err := io.ReadFull(src, head[:])
+	if (err != nil && err != io.ErrUnexpectedEOF) || int64(n) != min(fh.Size, int64(len(head))) {
 		return validatedUpload{}, http.StatusBadRequest, "invalid_file", "读取上传文件失败"
 	}
-	if int64(len(data)) > maxBytes {
-		return validatedUpload{}, http.StatusRequestEntityTooLarge, "file_too_large", "单个附件不能超过 20 MB"
-	}
-
-	detected := detectMimeType(data, fh.Filename)
+	detected := detectMimeType(head[:n], fh.Filename)
 	if !allowedMimeTypes[detected] {
 		return validatedUpload{}, http.StatusUnsupportedMediaType, "unsupported_file_type", "仅支持常见图片格式（JPG/PNG/WebP/GIF/HEIC）或 PDF 文件"
 	}
@@ -613,7 +657,8 @@ func validateMultipartFile(fh *multipart.FileHeader, maxBytes int64) (validatedU
 	if name == "" || name == "." || name == "/" {
 		name = "upload"
 	}
-	f, err := filesystem.NewFileFromBytes(data, name)
+	fh.Filename = name
+	f, err := filesystem.NewFileFromMultipart(fh)
 	if err != nil {
 		return validatedUpload{}, http.StatusBadRequest, "invalid_file", "处理附件失败"
 	}
@@ -621,7 +666,7 @@ func validateMultipartFile(fh *multipart.FileHeader, maxBytes int64) (validatedU
 	return validatedUpload{
 		File:         f,
 		MimeType:     detected,
-		SizeBytes:    int64(len(data)),
+		SizeBytes:    fh.Size,
 		OriginalName: name,
 	}, 0, "", ""
 }
@@ -707,7 +752,7 @@ func serializeRecordWithAttachments(app core.App, rec *core.Record) (map[string]
 func maxUploadBytes() int64 {
 	if raw := strings.TrimSpace(os.Getenv("RENOJOT_MAX_UPLOAD_BYTES")); raw != "" {
 		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v > 0 {
-			return v
+			return min(v, defaultMaxUploadBytes)
 		}
 	}
 	return defaultMaxUploadBytes

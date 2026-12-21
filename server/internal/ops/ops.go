@@ -65,19 +65,10 @@ type ProjectQuotaUsage struct {
 
 // GetProjectUsage computes current total attachment bytes and file count for a project.
 func GetProjectUsage(app core.App, projectID string) (ProjectQuotaUsage, error) {
-	atts, err := app.FindAllRecords("attachments", dbx.HashExp{"project": projectID})
-	if err != nil {
-		return ProjectQuotaUsage{}, err
-	}
-	var used int64
-	for _, a := range atts {
-		used += int64(a.GetInt("sizeBytes"))
-	}
-	return ProjectQuotaUsage{
-		UsedBytes:  used,
-		LimitBytes: ProjectQuotaBytes(),
-		FileCount:  len(atts),
-	}, nil
+	var usage ProjectQuotaUsage
+	err := app.DB().NewQuery("SELECT COALESCE(SUM(sizeBytes),0) AS used_bytes, COUNT(*) AS file_count FROM attachments WHERE project={:p}").Bind(dbx.Params{"p": projectID}).Row(&usage.UsedBytes, &usage.FileCount)
+	usage.LimitBytes = ProjectQuotaBytes()
+	return usage, err
 }
 
 // CheckProjectQuota returns an error if adding addBytes exceeds the project's storage quota.

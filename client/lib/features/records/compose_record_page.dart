@@ -1,0 +1,430 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:renojot/data/models/models.dart';
+import 'package:renojot/features/projects/project_controller.dart';
+import 'package:renojot/features/records/record_controller.dart';
+import 'package:uuid/uuid.dart';
+
+class ComposeRecordPage extends ConsumerStatefulWidget {
+  const ComposeRecordPage({super.key});
+
+  @override
+  ConsumerState<ComposeRecordPage> createState() => _ComposeRecordPageState();
+}
+
+class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
+  static const _uuid = Uuid();
+  final _imagePicker = ImagePicker();
+
+  late final TextEditingController _contentController;
+  late final TextEditingController _roomController;
+  late final TextEditingController _stageController;
+  late List<PickedAttachment> _files;
+  late String _clientOpId;
+  bool _submitting = false;
+  bool _showOptionalMeta = false;
+  String? _error;
+
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  @override
+  void initState() {
+    super.initState();
+    final draft = ref.read(recordControllerProvider).composeDraft;
+    _contentController = TextEditingController(text: draft.content);
+    _roomController = TextEditingController(text: draft.roomName);
+    _stageController = TextEditingController(text: draft.stageName);
+    _files = List<PickedAttachment>.from(draft.files);
+    _clientOpId = (draft.clientOpId != null && draft.clientOpId!.isNotEmpty)
+        ? draft.clientOpId!
+        : _uuid.v4();
+    _showOptionalMeta = draft.roomName.isNotEmpty || draft.stageName.isNotEmpty;
+  }
+
+  @override
+  void dispose() {
+    _contentController.dispose();
+    _roomController.dispose();
+    _stageController.dispose();
+    super.dispose();
+  }
+
+  void _saveDraft() {
+    ref
+        .read(recordControllerProvider.notifier)
+        .updateComposeDraft(
+          ComposeDraft(
+            content: _contentController.text,
+            roomName: _roomController.text,
+            stageName: _stageController.text,
+            files: List.unmodifiable(_files),
+            clientOpId: _clientOpId,
+          ),
+        );
+  }
+
+  Future<void> _takePhoto() async {
+    try {
+      final picked = await _imagePicker.pickImage(source: ImageSource.camera);
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      setState(() {
+        _files.add(
+          PickedAttachment(
+            name: picked.name,
+            bytes: bytes,
+            mimeType: picked.mimeType,
+          ),
+        );
+        _error = null;
+      });
+      _saveDraft();
+    } catch (_) {
+      setState(() => _error = '无法打开相机，请尝试从相册或文件选择');
+    }
+  }
+
+  Future<void> _pickFromGallery() async {
+    try {
+      final picked = await _imagePicker.pickMultiImage();
+      if (picked.isEmpty) return;
+      final additions = <PickedAttachment>[];
+      for (final x in picked) {
+        final bytes = await x.readAsBytes();
+        additions.add(
+          PickedAttachment(name: x.name, bytes: bytes, mimeType: x.mimeType),
+        );
+      }
+      setState(() {
+        _files.addAll(additions);
+        _error = null;
+      });
+      _saveDraft();
+    } catch (_) {
+      setState(() => _error = '读取相册失败，请改用文件选择');
+    }
+  }
+
+  Future<void> _pickFiles() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
+        type: FileType.custom,
+        allowedExtensions: const [
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'gif',
+          'heic',
+          'heif',
+          'pdf',
+        ],
+      );
+      if (res == null || res.files.isEmpty) return;
+      final additions = <PickedAttachment>[];
+      for (final f in res.files) {
+        if (f.bytes == null || f.bytes!.isEmpty) continue;
+        additions.add(PickedAttachment(name: f.name, bytes: f.bytes!));
+      }
+      if (additions.isEmpty) return;
+      setState(() {
+        _files.addAll(additions);
+        _error = null;
+      });
+      _saveDraft();
+    } catch (_) {
+      setState(() => _error = '选择文件失败，请重试');
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_contentController.text.trim().isEmpty && _files.isEmpty) {
+      setState(() => _error = '请填写一句话或至少选择一张照片');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    final result = await ref
+        .read(recordControllerProvider.notifier)
+        .submitRecord(
+          content: _contentController.text,
+          roomName: _roomController.text,
+          stageName: _stageController.text,
+          files: _files,
+          existingClientOpId: _clientOpId,
+        );
+
+    if (!mounted) return;
+    setState(() => _submitting = false);
+
+    if (result.synced) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已保存')));
+      Navigator.of(context).pop(true);
+    } else if (result.error != null && result.error!.contains('暂存')) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.error!)));
+      Navigator.of(context).pop(false);
+    } else {
+      setState(() => _error = result.error ?? '保存失败');
+    }
+  }
+
+  void _clearDraft() {
+    setState(() {
+      _contentController.clear();
+      _roomController.clear();
+      _stageController.clear();
+      _files.clear();
+      _clientOpId = _uuid.v4();
+      _error = null;
+    });
+    ref.read(recordControllerProvider.notifier).clearComposeDraft();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeProject = ref.watch(projectControllerProvider).activeProject;
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && !_submitting) {
+          _saveDraft();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('随手拍 · 新增记录'),
+          actions: [
+            if (_contentController.text.isNotEmpty || _files.isNotEmpty)
+              TextButton(
+                onPressed: _submitting ? null : _clearDraft,
+                child: const Text('清空草稿'),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (activeProject != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        '当前项目：${activeProject.name}（默认仅家庭成员可见）',
+                        style: tt.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  TextField(
+                    controller: _contentController,
+                    maxLines: 5,
+                    minLines: 3,
+                    onChanged: (_) => _saveDraft(),
+                    decoration: const InputDecoration(
+                      labelText: '记录内容',
+                      hintText: '写一句话，例如：餐岛 4500（仅拍照也可直接保存）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (_isMobilePlatform) ...[
+                        FilledButton.tonalIcon(
+                          onPressed: _submitting ? null : _takePhoto,
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          label: const Text('拍照'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _submitting ? null : _pickFromGallery,
+                          icon: const Icon(Icons.photo_library_outlined),
+                          label: const Text('从相册选图'),
+                        ),
+                      ],
+                      FilledButton.tonalIcon(
+                        onPressed: _submitting ? null : _pickFiles,
+                        icon: const Icon(Icons.attach_file),
+                        label: Text(
+                          _isMobilePlatform ? '选文件 / PDF' : '选择图片或 PDF',
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => setState(
+                          () => _showOptionalMeta = !_showOptionalMeta,
+                        ),
+                        icon: Icon(
+                          _showOptionalMeta
+                              ? Icons.expand_less
+                              : Icons.expand_more,
+                        ),
+                        label: const Text('房间 / 阶段（选填）'),
+                      ),
+                    ],
+                  ),
+                  if (_showOptionalMeta) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        SizedBox(
+                          width: 240,
+                          child: TextField(
+                            controller: _roomController,
+                            onChanged: (_) => _saveDraft(),
+                            decoration: const InputDecoration(
+                              labelText: '房间（选填）',
+                              hintText: '例如：餐厅、主卧',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 240,
+                          child: TextField(
+                            controller: _stageController,
+                            onChanged: (_) => _saveDraft(),
+                            decoration: const InputDecoration(
+                              labelText: '施工阶段（选填）',
+                              hintText: '例如：水电、定制、采购',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (_files.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text('已选附件（${_files.length} 个）', style: tt.titleSmall),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (int i = 0; i < _files.length; i++)
+                          _PickedAttachmentPreview(
+                            file: _files[i],
+                            onRemove: _submitting
+                                ? null
+                                : () {
+                                    setState(() => _files.removeAt(i));
+                                    _saveDraft();
+                                  },
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error!,
+                      style: tt.bodyMedium?.copyWith(color: cs.error),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    onPressed: _submitting ? null : _submit,
+                    icon: _submitting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cloud_upload_outlined),
+                    label: Text(_submitting ? '正在保存...' : '保存记录'),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '返回时会自动保留当前草稿；网络不好时会先暂存在本机，恢复后可一键重发。',
+                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PickedAttachmentPreview extends StatelessWidget {
+  const _PickedAttachmentPreview({required this.file, required this.onRemove});
+
+  final PickedAttachment file;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 112,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Stack(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: 112,
+                  height: 112,
+                  color: cs.surfaceContainerHighest,
+                  child: file.isImage
+                      ? Image.memory(
+                          file.bytes,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) =>
+                              const Center(child: Icon(Icons.image_outlined)),
+                        )
+                      : const Center(
+                          child: Icon(Icons.picture_as_pdf_outlined, size: 36),
+                        ),
+                ),
+              ),
+              if (onRemove != null)
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IconButton.filledTonal(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: '移除附件',
+                    onPressed: onRemove,
+                    icon: const Icon(Icons.close, size: 16),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            file.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}

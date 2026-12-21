@@ -1,0 +1,35 @@
+{
+    "name": "新家记 · RenoJot",
+    "short_name": "新家记",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#2E6B5E",
+    "theme_color": "#2E6B5E",
+    "description": "An open-source, cross-platform home renovation planner for budgeting, shopping, site records and family collaboration.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

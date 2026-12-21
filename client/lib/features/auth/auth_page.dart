@@ -1,0 +1,229 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:renojot/core/config/app_config.dart';
+import 'package:renojot/features/auth/auth_controller.dart';
+
+class AuthPage extends ConsumerStatefulWidget {
+  const AuthPage({super.key});
+
+  @override
+  ConsumerState<AuthPage> createState() => _AuthPageState();
+}
+
+class _AuthPageState extends ConsumerState<AuthPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _nameController = TextEditingController();
+  final _inviteController = TextEditingController();
+
+  bool _isRegister = false;
+  bool _obscurePassword = true;
+  bool _showInviteField = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final pending = ref.read(authControllerProvider).pendingInviteCode;
+    if (pending.isNotEmpty) {
+      _inviteController.text = pending;
+      _showInviteField = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    _nameController.dispose();
+    _inviteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    final authCtrl = ref.read(authControllerProvider.notifier);
+
+    final inviteCode = _inviteController.text.trim();
+    if (inviteCode.isNotEmpty) {
+      await authCtrl.setPendingInviteCode(inviteCode);
+    }
+
+    if (_isRegister) {
+      await authCtrl.register(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+        name: _nameController.text.trim(),
+      );
+    } else {
+      await authCtrl.login(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = ref.watch(authControllerProvider);
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('${AppConfig.appNameZh} · ${AppConfig.appNameEn}'),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(AppConfig.appNameZh, style: tt.headlineMedium),
+                    const SizedBox(height: 4),
+                    Text(
+                      AppConfig.slogan,
+                      style: tt.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment<bool>(value: false, label: Text('登录')),
+                        ButtonSegment<bool>(value: true, label: Text('注册')),
+                      ],
+                      selected: {_isRegister},
+                      onSelectionChanged: (v) {
+                        setState(() => _isRegister = v.first);
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    if (_isRegister) ...[
+                      TextFormField(
+                        controller: _nameController,
+                        textInputAction: TextInputAction.next,
+                        decoration: const InputDecoration(
+                          labelText: '称呼 / 昵称',
+                          hintText: '例如：家人甲',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (value) {
+                          if (!_isRegister) return null;
+                          if (value == null || value.trim().isEmpty) {
+                            return '请输入称呼，方便家人识别记录人';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    TextFormField(
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '邮箱',
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (value) {
+                        final v = value?.trim() ?? '';
+                        if (v.isEmpty || !v.contains('@')) {
+                          return '请输入有效邮箱地址';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _passwordController,
+                      obscureText: _obscurePassword,
+                      autofillHints: _isRegister
+                          ? const [AutofillHints.newPassword]
+                          : const [AutofillHints.password],
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) =>
+                          authState.isBusy ? null : _submit(),
+                      decoration: InputDecoration(
+                        labelText: '密码',
+                        helperText: _isRegister ? '至少 8 位字符' : null,
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
+                          onPressed: () {
+                            setState(
+                              () => _obscurePassword = !_obscurePassword,
+                            );
+                          },
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        final v = value ?? '';
+                        if (v.length < 8) {
+                          return '密码长度至少为 8 位';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    if (!_showInviteField)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              setState(() => _showInviteField = true),
+                          icon: const Icon(Icons.key_outlined),
+                          label: const Text('我有项目邀请码'),
+                        ),
+                      )
+                    else ...[
+                      const SizedBox(height: 4),
+                      TextFormField(
+                        controller: _inviteController,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: '项目邀请码（选填）',
+                          hintText: '登录或注册后将自动进入邀请确认',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                    if (authState.errorMessage != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        authState.errorMessage!,
+                        style: tt.bodyMedium?.copyWith(color: cs.error),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    FilledButton(
+                      onPressed: authState.isBusy ? null : _submit,
+                      child: authState.isBusy
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(_isRegister ? '注册并登录' : '登录'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

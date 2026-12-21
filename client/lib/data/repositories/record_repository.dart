@@ -150,36 +150,32 @@ class RecordRepository {
     String? thumb,
   }) => _holder.buildProtectedFileUrl(attachment, fileToken, thumb: thumb);
 
-  /// 订阅当前项目的实时记录与附件变更（PocketBase 内置 SSE），收到事件后通知状态层拉取权威数据。
+  /// 订阅当前项目的实时记录、附件、物品与账本变更，收到事件后通知状态层拉取权威数据。
   Future<RealtimeUnsubscribe> subscribeProjectUpdates({
     required String projectId,
     required void Function() onChange,
   }) async {
-    final unsubRecords = await _holder.client.collection('records').subscribe(
-      '*',
-      (e) {
+    Future<RealtimeUnsubscribe> sub(String collection) async {
+      return _holder.client.collection(collection).subscribe('*', (e) {
         final recProject = e.record?.getStringValue('project') ?? '';
         if (recProject.isEmpty || recProject == projectId) {
           onChange();
         }
-      },
-    );
-    final unsubAtts = await _holder.client.collection('attachments').subscribe(
-      '*',
-      (e) {
-        final attProject = e.record?.getStringValue('project') ?? '';
-        if (attProject.isEmpty || attProject == projectId) {
-          onChange();
-        }
-      },
-    );
+      });
+    }
+
+    final unsubs = <RealtimeUnsubscribe>[
+      await sub('records'),
+      await sub('attachments'),
+      await sub('items'),
+      await sub('transactions'),
+    ];
     return () async {
-      try {
-        await unsubRecords();
-      } catch (_) {}
-      try {
-        await unsubAtts();
-      } catch (_) {}
+      for (final u in unsubs) {
+        try {
+          await u();
+        } catch (_) {}
+      }
     };
   }
 

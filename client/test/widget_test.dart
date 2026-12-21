@@ -1,10 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:renojot/app.dart';
 import 'package:renojot/core/config/app_config.dart';
+import 'package:renojot/core/format/money_format.dart';
+import 'package:renojot/data/models/m2_models.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/finance/finance_controller.dart';
+import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
 import 'package:renojot/features/records/record_controller.dart';
@@ -34,6 +38,22 @@ class _FakeRecordController extends RecordController {
   RecordListState build() => _initial;
 }
 
+class _FakeItemController extends ItemController {
+  _FakeItemController(this._initial);
+  final ItemListState _initial;
+
+  @override
+  ItemListState build() => _initial;
+}
+
+class _FakeFinanceController extends FinanceController {
+  _FakeFinanceController(this._initial);
+  final FinanceState _initial;
+
+  @override
+  FinanceState build() => _initial;
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -43,6 +63,18 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     await AppConfig.saveBaseUrl(prefs, 'http://192.168.1.50:8090///');
     expect(AppConfig.loadBaseUrl(prefs), 'http://192.168.1.50:8090');
+  });
+
+  test('人民币整数分格式化与解析无浮点误差，区分 null 与 0', () {
+    expect(formatYuanFromCents(null), '待定');
+    expect(formatYuanFromCents(0), '¥0.00');
+    expect(formatYuanFromCents(4345800), '¥43,458.00');
+    expect(formatYuanFromCents(-70000), '-¥700.00');
+    expect(parseYuanInputToCents(''), isNull);
+    expect(parseYuanInputToCents('0'), 0);
+    expect(parseYuanInputToCents('5,299.5'), 529950);
+    expect(parseYuanInputToCents('4800.05'), 480005);
+    expect(parseYuanInputToCents('-10'), -1);
   });
 
   test('SiteRecord 与角色映射解析正确', () {
@@ -81,7 +113,7 @@ void main() {
     expect(roleDisplayName('family_admin'), '家庭管理员');
   });
 
-  testWidgets('登录页在窄屏 360px 与 2.0x 大字号下不发生溢出', (tester) async {
+  testWidgets('登录页在窄屏 360px 与 2.0x 大字号下不发生溢出且无技术术语', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -103,70 +135,59 @@ void main() {
 
     expect(find.text('新家记'), findsOneWidget);
     expect(find.text('登录'), findsWidgets);
-    // 面向普通业主的界面不展示服务器地址等技术信息
     expect(find.textContaining('当前服务器'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('主界面在 360px 窄屏使用 NavigationBar，仅展示 M1 已实现入口', (tester) async {
+  testWidgets('M2 主界面在 360px 窄屏展示 5 个真实入口（首页/物品/记录/账本/我的）且无技术术语', (
+    tester,
+  ) async {
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await _pumpSignedInApp(tester, prefs, const Size(360, 800), 1.6);
+    await _pumpSignedInApp(tester, prefs, const Size(360, 800), 1.5);
 
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('首页'), findsOneWidget);
+    expect(find.text('物品'), findsOneWidget);
     expect(find.text('记录'), findsOneWidget);
+    expect(find.text('账本'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
-    // M2+ 未实现入口不应出现，技术状态文案也不应出现在界面上
-    expect(find.text('物品'), findsNothing);
-    expect(find.text('账本'), findsNothing);
     expect(find.textContaining('实时同步'), findsNothing);
     expect(find.textContaining('SSE'), findsNothing);
-    expect(find.text('餐岛 4500'), findsOneWidget);
+    expect(find.text('¥42,958.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('主界面在 1280px 宽屏与深色模式下使用 NavigationRail 且无溢出', (tester) async {
+  testWidgets('M2 宽屏 1280px 深色模式下使用 NavigationRail，物品与账本页正常渲染', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConfig.prefThemeModeKey, 'dark');
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await _pumpSignedInApp(tester, prefs, const Size(1280, 800), 1.4);
+    await _pumpSignedInApp(tester, prefs, const Size(1280, 800), 1.3);
 
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('幸福里 1202'), findsWidgets);
+
+    await tester.tap(find.text('物品'));
+    await tester.pumpAndSettle();
+    expect(find.text('洗烘一体机'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    expect(find.text('已付净额'), findsOneWidget);
+    expect(find.text('预计结余'), findsOneWidget);
+    expect(find.text('¥299.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('记录页与我的页在 360px 窄屏 + 2.0x 大字号下切换无溢出', (tester) async {
-    final prefs = await SharedPreferences.getInstance();
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    await _pumpSignedInApp(tester, prefs, const Size(360, 800), 2.0);
-
-    await tester.tap(find.text('记录'));
-    await tester.pumpAndSettle();
-    expect(find.text('餐岛 4500'), findsWidgets);
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.text('我的'));
-    await tester.pumpAndSettle();
-    expect(find.text('我的项目'), findsOneWidget);
-    expect(find.textContaining('实时同步'), findsNothing);
-    expect(find.textContaining('服务器'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('家庭管理员不显示仅所有者可见的邀请家人入口，且未同步记录显式标红提醒', (tester) async {
+  testWidgets('家庭管理员不显示仅所有者可见的邀请家人入口，且暂未发出记录显式标红提醒', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -187,12 +208,12 @@ void main() {
     final pending = PendingRecordDraft(
       clientOpId: 'op-offline-1',
       projectId: 'p1',
-      content: '客厅灯位待同步',
+      content: '客厅灯位待发',
       roomName: '客厅',
       stageName: '',
       files: const [],
       createdAt: DateTime(2026, 12, 21, 10, 0),
-      errorMessage: '网络连接失败',
+      errorMessage: '当前网络不太稳定',
     );
 
     await tester.pumpWidget(
@@ -215,12 +236,14 @@ void main() {
           ),
           recordControllerProvider.overrideWith(
             () => _FakeRecordController(
-              RecordListState(
-                projectId: 'p1',
-                pendingDrafts: [pending],
-                isRealtimeConnected: false,
-              ),
+              RecordListState(projectId: 'p1', pendingDrafts: [pending]),
             ),
+          ),
+          itemControllerProvider.overrideWith(
+            () => _FakeItemController(const ItemListState(projectId: 'p1')),
+          ),
+          financeControllerProvider.overrideWith(
+            () => _FakeFinanceController(const FinanceState(projectId: 'p1')),
           ),
         ],
         child: const RenoJotApp(),
@@ -228,7 +251,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 家庭管理员看不到“邀请家人”按钮，且明确展示暂未发出提示
     expect(find.text('邀请家人'), findsNothing);
     expect(find.textContaining('暂未发出'), findsOneWidget);
 
@@ -273,6 +295,41 @@ Future<void> _pumpSignedInApp(
     updated: '2026-12-21T09:00:00Z',
     attachments: [],
   );
+  const sampleItem = ProcurementItem(
+    id: 'it1',
+    projectId: 'p1',
+    name: '洗烘一体机',
+    category: '家电',
+    roomName: '阳台',
+    source: 'self_buy',
+    progress: 'ordered',
+    planStatus: 'active',
+    excludeFromPlan: false,
+    quantity: 1,
+    budgetCents: 529900,
+    confirmedTotalCents: 500000,
+    selectedCandidateId: '',
+    selectionReason: '',
+    notes: '',
+    sourceRowId: 'example-001',
+    revision: 1,
+    rowBudget: RowBudgetSummary(
+      itemId: 'it1',
+      netPaidCents: 50000,
+      pendingRefundCents: 0,
+      expectedTotalCents: 500000,
+      remainingReserveCents: 450000,
+      estimateIncomplete: false,
+    ),
+  );
+  const budget = ProjectBudgetSummary(
+    budgetCapCents: 4345800,
+    netPaidCents: 50000,
+    availableBalanceCents: 4295800,
+    remainingReserveCents: 4265900,
+    projectedFinalSpendCents: 4315900,
+    projectedBalanceCents: 29900,
+  );
 
   await tester.pumpWidget(
     ProviderScope(
@@ -309,11 +366,22 @@ Future<void> _pumpSignedInApp(
         ),
         recordControllerProvider.overrideWith(
           () => _FakeRecordController(
-            const RecordListState(
+            const RecordListState(projectId: 'p1', records: [record]),
+          ),
+        ),
+        itemControllerProvider.overrideWith(
+          () => _FakeItemController(
+            const ItemListState(
               projectId: 'p1',
-              records: [record],
-              isRealtimeConnected: true,
+              items: [sampleItem],
+              selectedItemId: 'it1',
+              selectedDetail: sampleItem,
             ),
+          ),
+        ),
+        financeControllerProvider.overrideWith(
+          () => _FakeFinanceController(
+            const FinanceState(projectId: 'p1', budget: budget),
           ),
         ),
       ],

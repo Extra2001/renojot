@@ -1,0 +1,378 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:renojot/core/errors/app_error.dart';
+import 'package:renojot/data/models/m2_models.dart';
+import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/finance/finance_controller.dart';
+import 'package:renojot/features/projects/project_controller.dart';
+import 'package:renojot/features/providers.dart';
+
+class ItemListState {
+  const ItemListState({
+    this.projectId,
+    this.items = const [],
+    this.selectedItemId,
+    this.selectedDetail,
+    this.filterRoom,
+    this.isLoading = false,
+    this.isLoadingDetail = false,
+    this.errorMessage,
+  });
+
+  final String? projectId;
+  final List<ProcurementItem> items;
+  final String? selectedItemId;
+  final ProcurementItem? selectedDetail;
+  final String? filterRoom;
+  final bool isLoading;
+  final bool isLoadingDetail;
+  final String? errorMessage;
+
+  List<String> get rooms {
+    final set = <String>{};
+    for (final it in items) {
+      if (it.roomName.trim().isNotEmpty) set.add(it.roomName.trim());
+    }
+    return set.toList()..sort();
+  }
+
+  List<ProcurementItem> get visibleItems {
+    if (filterRoom == null || filterRoom!.isEmpty) return items;
+    return items
+        .where((it) => it.roomName.trim() == filterRoom)
+        .toList(growable: false);
+  }
+
+  ItemListState copyWith({
+    String? projectId,
+    List<ProcurementItem>? items,
+    String? selectedItemId,
+    bool clearSelectedItem = false,
+    ProcurementItem? selectedDetail,
+    bool clearSelectedDetail = false,
+    String? filterRoom,
+    bool clearFilterRoom = false,
+    bool? isLoading,
+    bool? isLoadingDetail,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return ItemListState(
+      projectId: projectId ?? this.projectId,
+      items: items ?? this.items,
+      selectedItemId: clearSelectedItem
+          ? null
+          : (selectedItemId ?? this.selectedItemId),
+      selectedDetail: clearSelectedDetail
+          ? null
+          : (selectedDetail ?? this.selectedDetail),
+      filterRoom: clearFilterRoom ? null : (filterRoom ?? this.filterRoom),
+      isLoading: isLoading ?? this.isLoading,
+      isLoadingDetail: isLoadingDetail ?? this.isLoadingDetail,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class ItemController extends Notifier<ItemListState> {
+  @override
+  ItemListState build() {
+    final auth = ref.watch(authControllerProvider);
+    final projectId = ref.watch(
+      projectControllerProvider.select((s) => s.activeProject?.id),
+    );
+    if (!auth.isAuthenticated || projectId == null) {
+      return const ItemListState();
+    }
+    Future.microtask(() => refresh(projectId: projectId));
+    return ItemListState(projectId: projectId, isLoading: true);
+  }
+
+  Future<void> refresh({String? projectId, bool silent = false}) async {
+    final targetId = projectId ?? state.projectId;
+    if (targetId == null) return;
+    if (!silent) {
+      state = state.copyWith(isLoading: true, clearError: true);
+    }
+    try {
+      final res = await ref.read(itemRepositoryProvider).listItems(targetId);
+      if (state.projectId != targetId) return;
+      final selectedId =
+          state.selectedItemId ??
+          (res.items.isNotEmpty ? res.items.first.id : null);
+      state = state.copyWith(
+        items: res.items,
+        selectedItemId: selectedId,
+        clearSelectedItem: selectedId == null,
+        isLoading: false,
+        clearError: true,
+      );
+      if (selectedId != null && res.items.any((it) => it.id == selectedId)) {
+        await loadDetail(selectedId, silent: true);
+      } else {
+        state = state.copyWith(clearSelectedDetail: true);
+      }
+    } on AppError catch (e) {
+      if (e.isAccessLost) {
+        state = const ItemListState();
+        return;
+      }
+      state = state.copyWith(isLoading: false, errorMessage: e.message);
+    }
+  }
+
+  Future<void> loadDetail(String itemId, {bool silent = false}) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    if (!silent) {
+      state = state.copyWith(
+        selectedItemId: itemId,
+        isLoadingDetail: true,
+        clearError: true,
+      );
+    } else {
+      state = state.copyWith(selectedItemId: itemId);
+    }
+    try {
+      final detail = await ref
+          .read(itemRepositoryProvider)
+          .getItemDetail(projectId, itemId);
+      if (state.projectId != projectId) return;
+      state = state.copyWith(selectedDetail: detail, isLoadingDetail: false);
+    } on AppError catch (e) {
+      state = state.copyWith(isLoadingDetail: false, errorMessage: e.message);
+    }
+  }
+
+  void setFilterRoom(String? room) {
+    state = state.copyWith(
+      filterRoom: room,
+      clearFilterRoom: room == null || room.isEmpty,
+    );
+  }
+
+  Future<ProcurementItem> createItem({
+    required String name,
+    String category = '',
+    String roomName = '',
+    String source = 'self_buy',
+    int? budgetCents,
+    String notes = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final created = await ref
+        .read(itemRepositoryProvider)
+        .createItem(
+          projectId: projectId,
+          name: name,
+          category: category,
+          roomName: roomName,
+          source: source,
+          budgetCents: budgetCents,
+          notes: notes,
+        );
+    await refresh(projectId: projectId, silent: true);
+    await loadDetail(created.id, silent: true);
+    await ref.read(financeControllerProvider.notifier).refresh(silent: true);
+    return created;
+  }
+
+  Future<ProcurementItem> updateItem({
+    required String itemId,
+    required int expectedRevision,
+    required Map<String, dynamic> fields,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final updated = await ref
+        .read(itemRepositoryProvider)
+        .updateItem(
+          projectId: projectId,
+          itemId: itemId,
+          expectedRevision: expectedRevision,
+          fields: fields,
+        );
+    state = state.copyWith(selectedDetail: updated);
+    await refresh(projectId: projectId, silent: true);
+    await ref.read(financeControllerProvider.notifier).refresh(silent: true);
+    return updated;
+  }
+
+  Future<void> addCandidate({
+    required String itemId,
+    required Map<String, dynamic> payload,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .createCandidate(
+          projectId: projectId,
+          itemId: itemId,
+          payload: payload,
+        );
+    await loadDetail(itemId, silent: true);
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> updateCandidate({
+    required String itemId,
+    required String candidateId,
+    required int expectedRevision,
+    required Map<String, dynamic> payload,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .updateCandidate(
+          projectId: projectId,
+          itemId: itemId,
+          candidateId: candidateId,
+          expectedRevision: expectedRevision,
+          payload: payload,
+        );
+    await loadDetail(itemId, silent: true);
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> addQuote({
+    required String itemId,
+    required String candidateId,
+    required int priceCents,
+    required String channel,
+    required String quotedDate,
+    String notes = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .addQuote(
+          projectId: projectId,
+          itemId: itemId,
+          candidateId: candidateId,
+          priceCents: priceCents,
+          channel: channel,
+          quotedDate: quotedDate,
+          notes: notes,
+        );
+    await loadDetail(itemId, silent: true);
+  }
+
+  Future<HandoffCard> createHandoff({
+    required String itemId,
+    String? candidateId,
+    required String paramSource,
+    required String recipientName,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final h = await ref
+        .read(itemRepositoryProvider)
+        .createHandoff(
+          projectId: projectId,
+          itemId: itemId,
+          candidateId: candidateId,
+          paramSource: paramSource,
+          recipientName: recipientName,
+        );
+    await loadDetail(itemId, silent: true);
+    await refresh(projectId: projectId, silent: true);
+    return h;
+  }
+
+  Future<void> updateHandoffStatus({
+    required String itemId,
+    required String handoffId,
+    required String action,
+    String recipientName = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .updateHandoffStatus(
+          projectId: projectId,
+          itemId: itemId,
+          handoffId: handoffId,
+          action: action,
+          recipientName: recipientName,
+        );
+    await loadDetail(itemId, silent: true);
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> linkRecord({
+    required String recordId,
+    required String targetType,
+    required String targetId,
+    String? refreshItemId,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .linkRecord(
+          projectId: projectId,
+          recordId: recordId,
+          targetType: targetType,
+          targetId: targetId,
+        );
+    if (refreshItemId != null) {
+      await loadDetail(refreshItemId, silent: true);
+    }
+  }
+
+  Future<void> unlinkRecord(String linkId, {String? refreshItemId}) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .unlinkRecord(projectId: projectId, linkId: linkId);
+    if (refreshItemId != null) {
+      await loadDetail(refreshItemId, silent: true);
+    }
+  }
+
+  Future<CsvPreviewResult> previewCsv(String csvText) {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    return ref
+        .read(itemRepositoryProvider)
+        .previewCsv(projectId: projectId, csvText: csvText);
+  }
+
+  Future<({int imported, int skipped})> commitCsv(String csvText) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final res = await ref
+        .read(itemRepositoryProvider)
+        .commitCsv(projectId: projectId, csvText: csvText);
+    await refresh(projectId: projectId, silent: true);
+    await ref.read(financeControllerProvider.notifier).refresh(silent: true);
+    return res;
+  }
+
+  Future<String> exportCsv() {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    return ref.read(itemRepositoryProvider).exportItemsCsv(projectId);
+  }
+}
+
+final itemControllerProvider = NotifierProvider<ItemController, ItemListState>(
+  ItemController.new,
+);

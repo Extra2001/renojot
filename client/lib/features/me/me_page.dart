@@ -5,6 +5,8 @@ import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/finance/finance_controller.dart';
+import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/join_invite_dialog.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
@@ -323,6 +325,66 @@ class MePage extends ConsumerWidget {
                   ),
                 ),
               ),
+              if (activeProject != null) ...[
+                const SizedBox(height: 20),
+                Text('数据导出', style: tt.titleMedium),
+                const SizedBox(height: 8),
+                Card.outlined(
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.table_chart_outlined),
+                        title: const Text('导出采购清单（CSV）'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          try {
+                            final csv = await ref
+                                .read(itemControllerProvider.notifier)
+                                .exportCsv();
+                            await Clipboard.setData(ClipboardData(text: csv));
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已复制采购清单 CSV')),
+                              );
+                            }
+                          } on AppError catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(e.message)),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.receipt_long_outlined),
+                        title: const Text('导出账本流水（CSV）'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () async {
+                          try {
+                            final csv = await ref
+                                .read(financeControllerProvider.notifier)
+                                .exportCsv();
+                            await Clipboard.setData(ClipboardData(text: csv));
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('已复制账本流水 CSV')),
+                              );
+                            }
+                          } on AppError catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(e.message)),
+                              );
+                            }
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),

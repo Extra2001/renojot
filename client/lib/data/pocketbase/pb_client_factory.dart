@@ -142,18 +142,26 @@ AppError mapPocketBaseError(Object error) {
     }
     if (status == 409) {
       SiteRecord? latest;
+      Map<String, dynamic>? latestMap;
       final rawLatest = resp['latest'];
       if (rawLatest is Map<String, dynamic>) {
-        latest = SiteRecord.fromJson(rawLatest);
+        latestMap = rawLatest;
+        if (rawLatest.containsKey('authorName')) {
+          latest = SiteRecord.fromJson(rawLatest);
+        }
       } else if (rawLatest is Map) {
-        latest = SiteRecord.fromJson(Map<String, dynamic>.from(rawLatest));
+        latestMap = Map<String, dynamic>.from(rawLatest);
+        if (latestMap.containsKey('authorName')) {
+          latest = SiteRecord.fromJson(latestMap);
+        }
       }
       return AppError(
         kind: AppErrorKind.conflict,
-        message: msg.isNotEmpty ? msg : '数据已被其他成员更新，请刷新后重试',
+        message: msg.isNotEmpty ? msg : '内容刚被其他成员更新，请确认后再保存',
         code: code,
         statusCode: status,
         latestRecord: latest,
+        latestPayload: latestMap,
       );
     }
     if (status == 413) {

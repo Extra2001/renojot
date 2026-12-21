@@ -8,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/auth/auth_page.dart';
+import 'package:renojot/features/finance/finance_page.dart';
 import 'package:renojot/features/home/home_page.dart';
+import 'package:renojot/features/items/items_page.dart';
 import 'package:renojot/features/me/me_page.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/projects/project_onboarding_page.dart';
@@ -80,7 +82,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: [
+              GoRoute(path: '/items', builder: (_, _) => const ItemsPage()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
               GoRoute(path: '/records', builder: (_, _) => const RecordsPage()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/finance', builder: (_, _) => const FinancePage()),
             ],
           ),
           StatefulShellBranch(

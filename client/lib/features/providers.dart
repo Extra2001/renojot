@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/data/pocketbase/pb_client_factory.dart';
 import 'package:renojot/data/repositories/auth_repository.dart';
+import 'package:renojot/data/repositories/finance_repository.dart';
+import 'package:renojot/data/repositories/item_repository.dart';
 import 'package:renojot/data/repositories/project_repository.dart';
 import 'package:renojot/data/repositories/record_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +28,14 @@ final projectRepositoryProvider = Provider<ProjectRepository>((ref) {
 
 final recordRepositoryProvider = Provider<RecordRepository>((ref) {
   return RecordRepository(ref.watch(pbClientHolderProvider));
+});
+
+final itemRepositoryProvider = Provider<ItemRepository>((ref) {
+  return ItemRepository(ref.watch(pbClientHolderProvider));
+});
+
+final financeRepositoryProvider = Provider<FinanceRepository>((ref) {
+  return FinanceRepository(ref.watch(pbClientHolderProvider));
 });
 
 class ThemeModeController extends Notifier<ThemeMode> {

@@ -3,6 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:renojot/core/errors/app_error.dart';
+import 'package:renojot/core/format/money_format.dart';
+import 'package:renojot/features/finance/add_transaction_dialog.dart';
+import 'package:renojot/features/finance/finance_controller.dart';
+import 'package:renojot/features/items/items_page.dart';
 import 'package:renojot/features/projects/join_invite_dialog.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
@@ -69,7 +73,13 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final projState = ref.watch(projectControllerProvider);
     final recState = ref.watch(recordControllerProvider);
+    final finState = ref.watch(financeControllerProvider);
     final activeProject = projState.activeProject;
+    final budget = finState.budget;
+    final hasBudgetData =
+        budget.budgetCapCents != null ||
+        budget.netPaidCents > 0 ||
+        budget.remainingReserveCents > 0;
     final recentRecords = recState.records.take(4).toList(growable: false);
     final pending = recState.currentProjectPending;
     final cs = Theme.of(context).colorScheme;
@@ -150,6 +160,89 @@ class HomePage extends ConsumerWidget {
                         ),
                     ],
                   ),
+                // 有预算或支出数据时展示可见预算余额；无数据时不显示空统计卡片
+                if (hasBudgetData) ...[
+                  const SizedBox(height: 14),
+                  Card.outlined(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => context.go('/finance'),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Wrap(
+                          spacing: 24,
+                          runSpacing: 8,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '可用余额',
+                                  style: tt.labelSmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  formatYuanFromCents(
+                                    budget.availableBalanceCents,
+                                    emptyLabel: '未设上限',
+                                  ),
+                                  style: tt.titleMedium?.copyWith(
+                                    color:
+                                        (budget.availableBalanceCents ?? 0) < 0
+                                        ? cs.error
+                                        : cs.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '已付净额',
+                                  style: tt.labelSmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  formatYuanFromCents(budget.netPaidCents),
+                                  style: tt.titleMedium,
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '预计结余',
+                                  style: tt.labelSmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                Text(
+                                  formatYuanFromCents(
+                                    budget.projectedBalanceCents,
+                                    emptyLabel: '未设上限',
+                                  ),
+                                  style: tt.titleMedium?.copyWith(
+                                    color:
+                                        (budget.projectedBalanceCents ?? 0) < 0
+                                        ? cs.error
+                                        : cs.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 // 快捷操作入口（按权限显隐：仅所有者显示“邀请家人”）
                 Wrap(
@@ -169,8 +262,18 @@ class HomePage extends ConsumerWidget {
                         recState.composeDraft.isEmpty ? '随手拍' : '继续编辑草稿',
                       ),
                     ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => showAddTransactionDialog(context, ref),
+                      icon: const Icon(Icons.payments_outlined),
+                      label: const Text('记一笔'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => showCreateItemDialog(context, ref),
+                      icon: const Icon(Icons.add_shopping_cart_outlined),
+                      label: const Text('加物品'),
+                    ),
                     if (activeProject?.isOwner == true)
-                      FilledButton.tonalIcon(
+                      OutlinedButton.icon(
                         onPressed: () => _quickCreateInvite(context, ref),
                         icon: const Icon(Icons.person_add_alt_1_outlined),
                         label: const Text('邀请家人'),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
+import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
 
 class RecordDetailPage extends ConsumerWidget {
@@ -270,6 +271,65 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     }
   }
 
+  Future<void> _linkToItemDialog() async {
+    final items = ref.read(itemControllerProvider).items;
+    if (items.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('还没有采购物品，先去「物品」页新建一件吧')));
+      }
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('关联到采购物品'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('关联不会复制照片，也不会记入支出。'),
+                const SizedBox(height: 8),
+                for (final it in items)
+                  ListTile(
+                    title: Text(it.name),
+                    subtitle: it.roomName.isNotEmpty ? Text(it.roomName) : null,
+                    onTap: () async {
+                      await ref
+                          .read(itemControllerProvider.notifier)
+                          .linkRecord(
+                            recordId: widget.record.id,
+                            targetType: 'item',
+                            targetId: it.id,
+                            refreshItemId: it.id,
+                          );
+                      if (ctx.mounted) {
+                        Navigator.of(ctx).pop();
+                      }
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已关联到「${it.name}」')),
+                        );
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _openOriginalImage(RecordAttachment att, String originalUrl) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -374,6 +434,11 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
               onPressed: _busy ? null : _addPhotos,
               icon: const Icon(Icons.add_photo_alternate_outlined),
               label: const Text('补充附件'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _linkToItemDialog,
+              icon: const Icon(Icons.link),
+              label: const Text('关联物品'),
             ),
           ],
         ),

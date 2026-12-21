@@ -17,6 +17,7 @@ class AppError implements Exception {
     this.code,
     this.statusCode,
     this.latestRecord,
+    this.latestPayload,
   });
 
   final AppErrorKind kind;
@@ -24,6 +25,7 @@ class AppError implements Exception {
   final String? code;
   final int? statusCode;
   final SiteRecord? latestRecord;
+  final Map<String, dynamic>? latestPayload;
 
   bool get isNetwork => kind == AppErrorKind.network;
   bool get isConflict => kind == AppErrorKind.conflict;

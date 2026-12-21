@@ -88,9 +88,19 @@ class _AppShellState extends ConsumerState<AppShell>
                       label: Text('首页'),
                     ),
                     NavigationRailDestination(
+                      icon: Icon(Icons.shopping_bag_outlined),
+                      selectedIcon: Icon(Icons.shopping_bag),
+                      label: Text('物品'),
+                    ),
+                    NavigationRailDestination(
                       icon: Icon(Icons.photo_library_outlined),
                       selectedIcon: Icon(Icons.photo_library),
                       label: Text('记录'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.account_balance_wallet_outlined),
+                      selectedIcon: Icon(Icons.account_balance_wallet),
+                      label: Text('账本'),
                     ),
                     NavigationRailDestination(
                       icon: Icon(Icons.person_outline),
@@ -118,9 +128,19 @@ class _AppShellState extends ConsumerState<AppShell>
                 label: '首页',
               ),
               NavigationDestination(
+                icon: Icon(Icons.shopping_bag_outlined),
+                selectedIcon: Icon(Icons.shopping_bag),
+                label: '物品',
+              ),
+              NavigationDestination(
                 icon: Icon(Icons.photo_library_outlined),
                 selectedIcon: Icon(Icons.photo_library),
                 label: '记录',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.account_balance_wallet_outlined),
+                selectedIcon: Icon(Icons.account_balance_wallet),
+                label: '账本',
               ),
               NavigationDestination(
                 icon: Icon(Icons.person_outline),

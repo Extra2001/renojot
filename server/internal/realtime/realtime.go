@@ -140,7 +140,7 @@ func extractProjectID(collectionName string, rec map[string]any) string {
 	case "projects":
 		id, _ := rec["id"].(string)
 		return id
-	case "project_members", "records", "attachments":
+	case "project_members", "records", "attachments", "items", "candidates", "quotes", "handoffs", "record_links", "transactions":
 		pid, _ := rec["project"].(string)
 		return pid
 	default:

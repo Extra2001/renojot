@@ -3,6 +3,8 @@ import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/data/repositories/record_repository.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/finance/finance_controller.dart';
+import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
 import 'package:uuid/uuid.dart';
@@ -147,6 +149,12 @@ class RecordController extends Notifier<RecordListState> {
             _refreshQueued = false;
             if (state.projectId == projectId) {
               await refresh(projectId: projectId, silent: true);
+              await ref
+                  .read(itemControllerProvider.notifier)
+                  .refresh(projectId: projectId, silent: true);
+              await ref
+                  .read(financeControllerProvider.notifier)
+                  .refresh(projectId: projectId, silent: true);
             }
           });
         },

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
   <!--
     If you are serving your web app in a path other than the root, change the
@@ -53,6 +53,22 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    // 本应用为简体中文产品。当浏览器系统语言为英文（如 macOS en-CN / en-US）时，
+    // Flutter Web 默认字体回退会跳过 zh-CN 规则并混用日文/繁体字形。
+    // 在加载 Flutter 引擎前将语言偏好提示为 zh-CN，确保稳定加载 Noto Sans SC 简体字形。
+    (function () {
+      try {
+        var lang = (navigator.language || '').toLowerCase();
+        if (!lang.startsWith('zh')) {
+          Object.defineProperty(navigator, 'language', {
+            get: function () { return 'zh-CN'; },
+            configurable: true
+          });
+        }
+      } catch (_) {}
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

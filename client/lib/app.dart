@@ -109,6 +109,16 @@ class RenoJotApp extends ConsumerWidget {
 
   static const _seedColor = Color(0xFF2E6B5E);
 
+  /// 优先匹配各平台标准简体中文字体，避免系统语言为英文（如 en-CN）时回退到日/繁字形。
+  static const _scFontFallback = <String>[
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    'Source Han Sans SC',
+    'Noto Sans SC',
+  ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
@@ -120,6 +130,7 @@ class RenoJotApp extends ConsumerWidget {
       themeMode: themeMode,
       theme: ThemeData(
         useMaterial3: true,
+        fontFamilyFallback: _scFontFallback,
         colorScheme: ColorScheme.fromSeed(
           seedColor: _seedColor,
           brightness: Brightness.light,
@@ -127,13 +138,26 @@ class RenoJotApp extends ConsumerWidget {
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
+        fontFamilyFallback: _scFontFallback,
         colorScheme: ColorScheme.fromSeed(
           seedColor: _seedColor,
           brightness: Brightness.dark,
         ),
       ),
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: const [Locale('zh', 'CN'), Locale('zh')],
+      locale: const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hans',
+        countryCode: 'CN',
+      ),
+      supportedLocales: const [
+        Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hans',
+          countryCode: 'CN',
+        ),
+        Locale('zh', 'CN'),
+        Locale('zh'),
+      ],
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,

@@ -65,6 +65,7 @@ cd client && dart format lib test && flutter analyze && flutter test && flutter 
 1. **三态可空整数存储**：针对金额（未知 `null` vs 免费 `0`）与毫米尺寸（未知 `null`），数据库以规范整数字符串列存储并在 Go API 层严格以 JSON `*int64` 传输，避免 PocketBase `NumberField` 将未填值静默归零导致虚假节省或错误净空结论。
 2. **账本单一写入真相**：首页、物品页与账本页的「记一笔」统一调用 `POST /api/renovation/v1/projects/{id}/transactions`，配合 `clientOpId` 唯一索引确保任何一笔付款仅入账一次；「全款付清」在单事务内原子更新物品并写入一笔幂等实付。
 3. **交底卡隐私隔离**：服务端生成交底快照时显式白名单构造字段，从数据源头隔离价格、预算、报价、住址与订单信息。
+4. **简体中文字体一致性**：全平台 `ThemeData` 显式配置简体中文字体回退（`PingFang SC` / `Hiragino Sans GB` / `Microsoft YaHei` / `Noto Sans CJK SC` / `Noto Sans SC`）与 `zh-Hans-CN` Locale；Web 端设置 `<html lang="zh-CN">` 并在英文系统环境下将语言偏好提示为 `zh-CN`，防止 Flutter Web CanvasKit 在 `en-CN`/`en-US` 系统下混用日文/繁体字形。
 
 ## 下一条任务
 

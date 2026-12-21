@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/data/models/m2_models.dart';
+import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
@@ -11,6 +12,7 @@ class FinanceState {
     this.projectId,
     this.budget = const ProjectBudgetSummary(),
     this.transactions = const [],
+    this.contracts = const [],
     this.filterCategory,
     this.filterTxType,
     this.isLoading = false,
@@ -20,6 +22,7 @@ class FinanceState {
   final String? projectId;
   final ProjectBudgetSummary budget;
   final List<LedgerTransaction> transactions;
+  final List<ProjectContract> contracts;
   final String? filterCategory;
   final String? filterTxType; // null, expense, refund
   final bool isLoading;
@@ -55,6 +58,7 @@ class FinanceState {
     String? projectId,
     ProjectBudgetSummary? budget,
     List<LedgerTransaction>? transactions,
+    List<ProjectContract>? contracts,
     String? filterCategory,
     bool clearFilterCategory = false,
     String? filterTxType,
@@ -67,6 +71,7 @@ class FinanceState {
       projectId: projectId ?? this.projectId,
       budget: budget ?? this.budget,
       transactions: transactions ?? this.transactions,
+      contracts: contracts ?? this.contracts,
       filterCategory: clearFilterCategory
           ? null
           : (filterCategory ?? this.filterCategory),
@@ -85,14 +90,16 @@ class FinanceController extends Notifier<FinanceState> {
   @override
   FinanceState build() {
     final auth = ref.watch(authControllerProvider);
-    final projectId = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject?.id),
+    final activeProject = ref.watch(
+      projectControllerProvider.select((s) => s.activeProject),
     );
-    if (!auth.isAuthenticated || projectId == null) {
+    if (!auth.isAuthenticated ||
+        activeProject == null ||
+        !activeProject.isFamilyMember) {
       return const FinanceState();
     }
-    Future.microtask(() => refresh(projectId: projectId));
-    return FinanceState(projectId: projectId, isLoading: true);
+    Future.microtask(() => refresh(projectId: activeProject.id));
+    return FinanceState(projectId: activeProject.id, isLoading: true);
   }
 
   Future<void> refresh({String? projectId, bool silent = false}) async {
@@ -106,11 +113,13 @@ class FinanceController extends Notifier<FinanceState> {
       final results = await Future.wait([
         repo.getBudget(targetId),
         repo.listTransactions(targetId),
+        repo.listContracts(targetId),
       ]);
       if (state.projectId != targetId) return;
       state = state.copyWith(
         budget: results[0] as ProjectBudgetSummary,
         transactions: results[1] as List<LedgerTransaction>,
+        contracts: results[2] as List<ProjectContract>,
         isLoading: false,
         clearError: true,
       );
@@ -148,6 +157,7 @@ class FinanceController extends Notifier<FinanceState> {
 
   Future<LedgerTransaction> recordTransaction({
     String itemId = '',
+    String contractId = '',
     String category = '',
     String txType = 'expense',
     String paymentStage = 'full',
@@ -168,6 +178,7 @@ class FinanceController extends Notifier<FinanceState> {
         .createTransaction(
           projectId: projectId,
           itemId: itemId,
+          contractId: contractId,
           category: category,
           txType: txType,
           paymentStage: paymentStage,
@@ -189,6 +200,72 @@ class FinanceController extends Notifier<FinanceState> {
     await ref
         .read(financeRepositoryProvider)
         .settleRefund(projectId: projectId, transactionId: transactionId);
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> createContract({
+    required String title,
+    String vendorName = '',
+    String category = '装修合同',
+    required int baseAmountCents,
+    int softFurnishingAllowanceCents = 0,
+    String notes = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .createContract(
+          projectId: projectId,
+          title: title,
+          vendorName: vendorName,
+          category: category,
+          baseAmountCents: baseAmountCents,
+          softFurnishingAllowanceCents: softFurnishingAllowanceCents,
+          notes: notes,
+        );
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> createChange({
+    required String contractId,
+    required String title,
+    String originalPlan = '',
+    String proposedPlan = '',
+    String reason = '',
+    required int deltaCents,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .createChange(
+          projectId: projectId,
+          contractId: contractId,
+          title: title,
+          originalPlan: originalPlan,
+          proposedPlan: proposedPlan,
+          reason: reason,
+          deltaCents: deltaCents,
+        );
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> decideChange({
+    required String contractId,
+    required String changeId,
+    required String decision,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .decideChange(
+          projectId: projectId,
+          contractId: contractId,
+          changeId: changeId,
+          decision: decision,
+        );
     await refresh(projectId: projectId, silent: true);
   }
 

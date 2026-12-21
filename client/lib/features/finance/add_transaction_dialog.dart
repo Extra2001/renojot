@@ -6,17 +6,19 @@ import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:uuid/uuid.dart';
 
-/// 统一「记一笔」弹窗：首页、物品详情、账本页共用同一账本接口。
+/// 统一「记一笔」弹窗：首页、物品详情、合同、账本页共用同一账本接口。
 Future<bool?> showAddTransactionDialog(
   BuildContext context,
   WidgetRef ref, {
   String initialItemId = '',
+  String initialContractId = '',
   String initialCategory = '',
 }) {
   return showDialog<bool>(
     context: context,
     builder: (ctx) => _AddTransactionDialog(
       initialItemId: initialItemId,
+      initialContractId: initialContractId,
       initialCategory: initialCategory,
     ),
   );
@@ -25,10 +27,12 @@ Future<bool?> showAddTransactionDialog(
 class _AddTransactionDialog extends ConsumerStatefulWidget {
   const _AddTransactionDialog({
     this.initialItemId = '',
+    this.initialContractId = '',
     this.initialCategory = '',
   });
 
   final String initialItemId;
+  final String initialContractId;
   final String initialCategory;
 
   @override
@@ -49,6 +53,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
   String _refundStatus = 'settled';
   bool _adjustItemTotal = true;
   String _selectedItemId = '';
+  String _selectedContractId = '';
   String _selectedOriginalTxId = '';
   bool _submitting = false;
   String? _error;
@@ -58,6 +63,10 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
     super.initState();
     _clientOpId = _uuid.v4();
     _selectedItemId = widget.initialItemId;
+    _selectedContractId = widget.initialContractId;
+    if (_selectedContractId.isNotEmpty) {
+      _paymentStage = 'milestone';
+    }
     _categoryController.text = widget.initialCategory;
   }
 
@@ -89,6 +98,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
           .read(financeControllerProvider.notifier)
           .recordTransaction(
             itemId: _selectedItemId,
+            contractId: _selectedContractId,
             category: _categoryController.text.trim(),
             txType: _txType,
             paymentStage: _paymentStage,
@@ -118,7 +128,9 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
   @override
   Widget build(BuildContext context) {
     final items = ref.read(itemControllerProvider).items;
-    final allTxs = ref.read(financeControllerProvider).transactions;
+    final finState = ref.read(financeControllerProvider);
+    final contracts = finState.contracts;
+    final allTxs = finState.transactions;
     final refundableTxs = allTxs
         .where(
           (t) =>
@@ -164,7 +176,41 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (items.isNotEmpty)
+              if (contracts.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      contracts.any((c) => c.id == _selectedContractId)
+                      ? _selectedContractId
+                      : '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '关联装修合同（可选）',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('不关联合同')),
+                    for (final c in contracts)
+                      DropdownMenuItem(value: c.id, child: Text(c.title)),
+                  ],
+                  onChanged: (v) {
+                    setState(() {
+                      _selectedContractId = v ?? '';
+                      if (_selectedContractId.isNotEmpty) {
+                        _selectedItemId = '';
+                        final matched = contracts
+                            .where((c) => c.id == _selectedContractId)
+                            .firstOrNull;
+                        if (matched != null && matched.category.isNotEmpty) {
+                          _categoryController.text = matched.category;
+                        }
+                      }
+                      _selectedOriginalTxId = '';
+                    });
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (items.isNotEmpty && _selectedContractId.isEmpty) ...[
                 DropdownButtonFormField<String>(
                   initialValue: items.any((i) => i.id == _selectedItemId)
                       ? _selectedItemId
@@ -182,6 +228,9 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                   onChanged: (v) {
                     setState(() {
                       _selectedItemId = v ?? '';
+                      if (_selectedItemId.isNotEmpty) {
+                        _selectedContractId = '';
+                      }
                       final matched = items
                           .where((i) => i.id == _selectedItemId)
                           .firstOrNull;
@@ -192,7 +241,8 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                     });
                   },
                 ),
-              const SizedBox(height: 12),
+                const SizedBox(height: 12),
+              ],
               if (_txType == 'expense') ...[
                 DropdownButtonFormField<String>(
                   initialValue: _paymentStage,
@@ -203,6 +253,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                   items: const [
                     DropdownMenuItem(value: 'full', child: Text('全款')),
                     DropdownMenuItem(value: 'deposit', child: Text('定金')),
+                    DropdownMenuItem(value: 'milestone', child: Text('合同分期')),
                     DropdownMenuItem(value: 'balance', child: Text('尾款')),
                     DropdownMenuItem(value: 'install', child: Text('安装费')),
                     DropdownMenuItem(value: 'other', child: Text('其他')),
@@ -283,7 +334,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 controller: _categoryController,
                 decoration: const InputDecoration(
                   labelText: '分类（选填）',
-                  hintText: '例如：家电、家具、灯具',
+                  hintText: '例如：装修合同、家电、家具',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -292,7 +343,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 controller: _noteController,
                 decoration: const InputDecoration(
                   labelText: '备注（选填）',
-                  hintText: '例如：门店刷卡定金、平台满减退差',
+                  hintText: '例如：水电验收分期款、门店刷卡定金',
                   border: OutlineInputBorder(),
                 ),
               ),

@@ -49,15 +49,40 @@ func RegisterRoutes(se *core.ServeEvent) {
 
 func handleListRecords(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
 		return err
 	}
 
 	filter := "project = {:project}"
 	params := dbx.Params{"project": projectID}
+
+	// 外部协作者与访客仅允许读取明确共享的施工记录，搜索与筛选均不可越权读取家庭私密记录
+	if !member.IsFamilyMember() {
+		filter += " && visibility = 'shared'"
+	} else if vis := strings.TrimSpace(e.Request.URL.Query().Get("visibility")); vis == "family" || vis == "shared" {
+		filter += " && visibility = {:vis}"
+		params["vis"] = vis
+	}
 	if authorID := strings.TrimSpace(e.Request.URL.Query().Get("createdBy")); authorID != "" {
 		filter += " && createdBy = {:createdBy}"
 		params["createdBy"] = authorID
+	}
+	if room := strings.TrimSpace(e.Request.URL.Query().Get("roomName")); room != "" {
+		filter += " && roomName = {:roomName}"
+		params["roomName"] = room
+	}
+	if wall := strings.TrimSpace(e.Request.URL.Query().Get("wallLabel")); wall != "" {
+		filter += " && wallLabel = {:wallLabel}"
+		params["wallLabel"] = wall
+	}
+	if stage := strings.TrimSpace(e.Request.URL.Query().Get("stageName")); stage != "" {
+		filter += " && stageName = {:stageName}"
+		params["stageName"] = stage
+	}
+	if q := strings.TrimSpace(e.Request.URL.Query().Get("q")); q != "" {
+		filter += " && (content ~ {:q} || roomName ~ {:q} || wallLabel ~ {:q} || stageName ~ {:q})"
+		params["q"] = q
 	}
 
 	limit := 50
@@ -88,12 +113,16 @@ func handleListRecords(e *core.RequestEvent) error {
 func handleGetRecord(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	recordID := e.Request.PathValue("recordId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
 		return err
 	}
 
 	rec, err := e.App.FindRecordById("records", recordID)
 	if err != nil || rec.GetString("project") != projectID {
+		return e.NotFoundError("记录不存在或无权访问", nil)
+	}
+	if !member.IsFamilyMember() && rec.GetString("visibility") != "shared" {
 		return e.NotFoundError("记录不存在或无权访问", nil)
 	}
 
@@ -107,7 +136,9 @@ func handleGetRecord(e *core.RequestEvent) error {
 type createRecordJSONReq struct {
 	Content    string `json:"content"`
 	RoomName   string `json:"roomName"`
+	WallLabel  string `json:"wallLabel"`
 	StageName  string `json:"stageName"`
+	Visibility string `json:"visibility"`
 	ClientOpID string `json:"clientOpId"`
 }
 
@@ -120,14 +151,20 @@ type validatedUpload struct {
 
 func handleCreateRecord(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
 		return err
+	}
+	if !member.CanWriteSharedRecords() {
+		return e.ForbiddenError("访客仅可查看共享施工内容，不能新增记录", nil)
 	}
 
 	var (
 		content    string
 		roomName   string
+		wallLabel  string
 		stageName  string
+		visibility string
 		clientOpID string
 		uploads    []validatedUpload
 	)
@@ -140,7 +177,9 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		}
 		content = strings.TrimSpace(e.Request.FormValue("content"))
 		roomName = strings.TrimSpace(e.Request.FormValue("roomName"))
+		wallLabel = strings.TrimSpace(e.Request.FormValue("wallLabel"))
 		stageName = strings.TrimSpace(e.Request.FormValue("stageName"))
+		visibility = strings.TrimSpace(e.Request.FormValue("visibility"))
 		clientOpID = strings.TrimSpace(e.Request.FormValue("clientOpId"))
 
 		var fileHeaders []*multipart.FileHeader
@@ -165,8 +204,17 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		}
 		content = strings.TrimSpace(req.Content)
 		roomName = strings.TrimSpace(req.RoomName)
+		wallLabel = strings.TrimSpace(req.WallLabel)
 		stageName = strings.TrimSpace(req.StageName)
+		visibility = strings.TrimSpace(req.Visibility)
 		clientOpID = strings.TrimSpace(req.ClientOpID)
+	}
+
+	// 家庭记录默认仅家庭可见；外部协作者追加的本人施工记录自动为 shared
+	if !member.IsFamilyMember() {
+		visibility = "shared"
+	} else if visibility != "shared" {
+		visibility = "family"
 	}
 
 	// 产品约束：照片和一句话任有其一即可，均为空则拒绝。
@@ -200,7 +248,7 @@ func handleCreateRecord(e *core.RequestEvent) error {
 	authorName := authz.DisplayNameForUser(e.Auth)
 	var savedRecord *core.Record
 
-	err := e.App.RunInTransaction(func(txApp core.App) error {
+	err = e.App.RunInTransaction(func(txApp core.App) error {
 		if clientOpID != "" {
 			existing, err := txApp.FindFirstRecordByFilter(
 				"records",
@@ -232,8 +280,9 @@ func handleCreateRecord(e *core.RequestEvent) error {
 		rec.Set("authorName", authorName)
 		rec.Set("content", content)
 		rec.Set("roomName", roomName)
+		rec.Set("wallLabel", wallLabel)
 		rec.Set("stageName", stageName)
-		rec.Set("visibility", "family")
+		rec.Set("visibility", visibility)
 		rec.Set("revision", 1)
 		rec.Set("clientOpId", clientOpID)
 		if err := txApp.Save(rec); err != nil {
@@ -292,15 +341,21 @@ type updateRecordReq struct {
 	Content          *string `json:"content"`
 	AppendNote       string  `json:"appendNote"`
 	RoomName         *string `json:"roomName"`
+	WallLabel        *string `json:"wallLabel"`
 	StageName        *string `json:"stageName"`
+	Visibility       *string `json:"visibility"`
 	ExpectedRevision int     `json:"expectedRevision"`
 }
 
 func handleUpdateRecord(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	recordID := e.Request.PathValue("recordId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
 		return err
+	}
+	if !member.CanWriteSharedRecords() {
+		return e.ForbiddenError("访客仅可查看共享施工内容", nil)
 	}
 
 	var req updateRecordReq
@@ -318,9 +373,12 @@ func handleUpdateRecord(e *core.RequestEvent) error {
 		latestRec   *core.Record
 	)
 
-	err := e.App.RunInTransaction(func(txApp core.App) error {
+	err = e.App.RunInTransaction(func(txApp core.App) error {
 		rec, err := txApp.FindRecordById("records", recordID)
 		if err != nil || rec.GetString("project") != projectID {
+			return errNotFound
+		}
+		if !member.IsFamilyMember() && (rec.GetString("visibility") != "shared" || rec.GetString("createdBy") != e.Auth.Id) {
 			return errNotFound
 		}
 		latestRec = rec
@@ -361,9 +419,19 @@ func handleUpdateRecord(e *core.RequestEvent) error {
 			rec.Set("roomName", strings.TrimSpace(*req.RoomName))
 			changed = true
 		}
+		if req.WallLabel != nil {
+			rec.Set("wallLabel", strings.TrimSpace(*req.WallLabel))
+			changed = true
+		}
 		if req.StageName != nil {
 			rec.Set("stageName", strings.TrimSpace(*req.StageName))
 			changed = true
+		}
+		if req.Visibility != nil && member.IsFamilyMember() {
+			if *req.Visibility == "family" || *req.Visibility == "shared" {
+				rec.Set("visibility", *req.Visibility)
+				changed = true
+			}
 		}
 		if !changed {
 			return errEmpty
@@ -402,8 +470,12 @@ func handleUpdateRecord(e *core.RequestEvent) error {
 func handleAddAttachments(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	recordID := e.Request.PathValue("recordId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
 		return err
+	}
+	if !member.CanWriteSharedRecords() {
+		return e.ForbiddenError("访客仅可查看共享施工内容", nil)
 	}
 
 	maxBytes := maxUploadBytes()
@@ -434,9 +506,12 @@ func handleAddAttachments(e *core.RequestEvent) error {
 	}
 
 	var updatedRec *core.Record
-	err := e.App.RunInTransaction(func(txApp core.App) error {
+	err = e.App.RunInTransaction(func(txApp core.App) error {
 		rec, err := txApp.FindRecordById("records", recordID)
 		if err != nil || rec.GetString("project") != projectID {
+			return sql.ErrNoRows
+		}
+		if !member.IsFamilyMember() && (rec.GetString("visibility") != "shared" || rec.GetString("createdBy") != e.Auth.Id) {
 			return sql.ErrNoRows
 		}
 		attCol, err := txApp.FindCollectionByNameOrId("attachments")
@@ -603,6 +678,7 @@ func serializeRecordWithAttachments(app core.App, rec *core.Record) (map[string]
 		"authorName":  authorName,
 		"content":     rec.GetString("content"),
 		"roomName":    rec.GetString("roomName"),
+		"wallLabel":   rec.GetString("wallLabel"),
 		"stageName":   rec.GetString("stageName"),
 		"visibility":  rec.GetString("visibility"),
 		"revision":    rec.GetInt("revision"),

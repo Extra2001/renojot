@@ -36,7 +36,9 @@ class RecordRepository {
     required String projectId,
     required String content,
     required String roomName,
+    String wallLabel = '',
     required String stageName,
+    String visibility = 'family',
     required String clientOpId,
     required List<PickedAttachment> files,
   }) async {
@@ -48,7 +50,9 @@ class RecordRepository {
           body: {
             'content': content.trim(),
             'roomName': roomName.trim(),
+            'wallLabel': wallLabel.trim(),
             'stageName': stageName.trim(),
+            'visibility': visibility,
             'clientOpId': clientOpId,
           },
         );
@@ -71,7 +75,9 @@ class RecordRepository {
         body: {
           'content': content.trim(),
           'roomName': roomName.trim(),
+          'wallLabel': wallLabel.trim(),
           'stageName': stageName.trim(),
+          'visibility': visibility,
           'clientOpId': clientOpId,
         },
         files: multipartFiles,
@@ -169,6 +175,10 @@ class RecordRepository {
       await sub('attachments'),
       await sub('items'),
       await sub('transactions'),
+      await sub('stages'),
+      await sub('tasks'),
+      await sub('inspections'),
+      await sub('issues'),
     ];
     return () async {
       for (final u in unsubs) {

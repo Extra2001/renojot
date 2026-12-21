@@ -1,11 +1,12 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/records/record_detail_view.dart';
+import 'package:renojot/features/site/site_page.dart';
 
 class RecordsPage extends ConsumerWidget {
   const RecordsPage({super.key});
@@ -15,6 +16,7 @@ class RecordsPage extends ConsumerWidget {
     final projectState = ref.watch(projectControllerProvider);
     final recState = ref.watch(recordControllerProvider);
     final activeProject = projectState.activeProject;
+    final canWrite = activeProject?.canWriteRecords ?? false;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -26,6 +28,15 @@ class RecordsPage extends ConsumerWidget {
               activeProject == null ? '记录' : '记录 · ${activeProject.name}',
             ),
             actions: [
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const SitePage()),
+                  );
+                },
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: const Text('施工与验收'),
+              ),
               IconButton(
                 tooltip: '刷新记录',
                 onPressed: () =>
@@ -34,17 +45,19 @@ class RecordsPage extends ConsumerWidget {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const ComposeRecordPage(),
-                ),
-              );
-            },
-            icon: const Icon(Icons.add_a_photo_outlined),
-            label: const Text('随手拍'),
-          ),
+          floatingActionButton: canWrite
+              ? FloatingActionButton.extended(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ComposeRecordPage(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: const Text('随手拍'),
+                )
+              : null,
           body: isMasterDetail
               ? Row(
                   children: [
@@ -54,6 +67,7 @@ class RecordsPage extends ConsumerWidget {
                         recState: recState,
                         members: projectState.members,
                         isMasterDetail: true,
+                        canWrite: canWrite,
                       ),
                     ),
                     const VerticalDivider(width: 1),
@@ -71,6 +85,7 @@ class RecordsPage extends ConsumerWidget {
                   recState: recState,
                   members: projectState.members,
                   isMasterDetail: false,
+                  canWrite: canWrite,
                 ),
         );
       },
@@ -78,21 +93,49 @@ class RecordsPage extends ConsumerWidget {
   }
 }
 
-class _RecordTimelineList extends ConsumerWidget {
+class _RecordTimelineList extends ConsumerStatefulWidget {
   const _RecordTimelineList({
     required this.recState,
     required this.members,
     required this.isMasterDetail,
+    required this.canWrite,
   });
 
   final RecordListState recState;
   final List<ProjectMember> members;
   final bool isMasterDetail;
+  final bool canWrite;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_RecordTimelineList> createState() =>
+      _RecordTimelineListState();
+}
+
+class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: widget.recState.searchQuery,
+    );
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final recState = widget.recState;
     final pending = recState.currentProjectPending;
     final visible = recState.visibleRecords;
+    final rooms = recState.availableRooms;
+    final walls = recState.availableWalls;
+    final stages = recState.availableStages;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
@@ -101,11 +144,70 @@ class _RecordTimelineList extends ConsumerWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
         children: [
-          // 按记录人筛选
-          if (members.isNotEmpty) ...[
+          // 关键词检索（支持按内容、房间、墙面、阶段检索）
+          TextField(
+            controller: _searchController,
+            onChanged: (v) =>
+                ref.read(recordControllerProvider.notifier).setSearchQuery(v),
+            decoration: InputDecoration(
+              hintText: '搜索房间、墙面、阶段或内容（如：主卧 北墙 水电）',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: recState.hasActiveFilters
+                  ? IconButton(
+                      tooltip: '清除全部筛选',
+                      onPressed: () {
+                        _searchController.clear();
+                        ref
+                            .read(recordControllerProvider.notifier)
+                            .clearFilters();
+                      },
+                      icon: const Icon(Icons.clear),
+                    )
+                  : null,
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          // 房间 / 墙面 / 阶段组合筛选
+          if (rooms.isNotEmpty || walls.isNotEmpty || stages.isNotEmpty) ...[
             Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final r in rooms)
+                  FilterChip(
+                    label: Text(r),
+                    selected: recState.filterRoom == r,
+                    onSelected: (_) => ref
+                        .read(recordControllerProvider.notifier)
+                        .setFilterRoom(recState.filterRoom == r ? null : r),
+                  ),
+                for (final w in walls)
+                  FilterChip(
+                    label: Text(w),
+                    selected: recState.filterWall == w,
+                    onSelected: (_) => ref
+                        .read(recordControllerProvider.notifier)
+                        .setFilterWall(recState.filterWall == w ? null : w),
+                  ),
+                for (final s in stages)
+                  FilterChip(
+                    label: Text(s),
+                    selected: recState.filterStage == s,
+                    onSelected: (_) => ref
+                        .read(recordControllerProvider.notifier)
+                        .setFilterStage(recState.filterStage == s ? null : s),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+          // 按记录人筛选
+          if (widget.members.isNotEmpty) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: [
                 FilterChip(
                   label: const Text('全部成员'),
@@ -114,7 +216,7 @@ class _RecordTimelineList extends ConsumerWidget {
                       .read(recordControllerProvider.notifier)
                       .setFilterAuthor(null),
                 ),
-                for (final m in members)
+                for (final m in widget.members)
                   FilterChip(
                     label: Text(m.name),
                     selected: recState.filterAuthorId == m.userId,
@@ -244,21 +346,32 @@ class _RecordTimelineList extends ConsumerWidget {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    recState.filterAuthorId == null ? '还没有现场记录' : '该成员暂无记录',
+                    recState.hasActiveFilters ? '没有符合条件的记录' : '还没有现场记录',
                     style: tt.titleMedium,
                   ),
                   const SizedBox(height: 8),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const ComposeRecordPage(),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.add_a_photo_outlined),
-                    label: const Text('随手拍记一条'),
-                  ),
+                  if (recState.hasActiveFilters)
+                    OutlinedButton(
+                      onPressed: () {
+                        _searchController.clear();
+                        ref
+                            .read(recordControllerProvider.notifier)
+                            .clearFilters();
+                      },
+                      child: const Text('清除筛选条件'),
+                    )
+                  else if (widget.canWrite)
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ComposeRecordPage(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                      label: const Text('随手拍记一条'),
+                    ),
                 ],
               ),
             )
@@ -269,12 +382,13 @@ class _RecordTimelineList extends ConsumerWidget {
                 child: RecordSummaryCard(
                   record: rec,
                   selected:
-                      isMasterDetail && recState.selectedRecord?.id == rec.id,
+                      widget.isMasterDetail &&
+                      recState.selectedRecord?.id == rec.id,
                   onTap: () {
                     ref
                         .read(recordControllerProvider.notifier)
                         .selectRecord(rec.id);
-                    if (!isMasterDetail) {
+                    if (!widget.isMasterDetail) {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => RecordDetailPage(recordId: rec.id),
@@ -338,6 +452,21 @@ class RecordSummaryCard extends ConsumerWidget {
                     Text(
                       '· ${record.roomName}',
                       style: tt.bodySmall?.copyWith(color: cs.primary),
+                    ),
+                  if (record.wallLabel.isNotEmpty)
+                    Text(
+                      '· ${record.wallLabel}',
+                      style: tt.bodySmall?.copyWith(color: cs.primary),
+                    ),
+                  if (record.stageName.isNotEmpty)
+                    Text(
+                      '· ${record.stageName}',
+                      style: tt.bodySmall?.copyWith(color: cs.tertiary),
+                    ),
+                  if (record.visibility == 'shared')
+                    Text(
+                      '· 共享',
+                      style: tt.bodySmall?.copyWith(color: cs.secondary),
                     ),
                 ],
               ),

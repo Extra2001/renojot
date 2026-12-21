@@ -1,7 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/money_format.dart';
 import 'package:renojot/features/finance/add_transaction_dialog.dart';
@@ -13,21 +13,28 @@ import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/records/record_detail_view.dart';
 import 'package:renojot/features/records/records_page.dart';
+import 'package:renojot/features/site/site_controller.dart';
+import 'package:renojot/features/site/site_page.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
-  Future<void> _quickCreateInvite(BuildContext context, WidgetRef ref) async {
+  Future<void> _quickCreateInvite(
+    BuildContext context,
+    WidgetRef ref, {
+    required String role,
+    required String roleLabel,
+  }) async {
     try {
       final inv = await ref
           .read(projectControllerProvider.notifier)
-          .createInvitation();
+          .createInvitation(role: role);
       final code = inv.code ?? '';
       if (!context.mounted) return;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('家庭管理员邀请码'),
+          title: Text('$roleLabel邀请码'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -74,12 +81,17 @@ class HomePage extends ConsumerWidget {
     final projState = ref.watch(projectControllerProvider);
     final recState = ref.watch(recordControllerProvider);
     final finState = ref.watch(financeControllerProvider);
+    final siteState = ref.watch(siteControllerProvider);
     final activeProject = projState.activeProject;
+    final isFamily = activeProject?.isFamilyMember ?? false;
+    final canWrite = activeProject?.canWriteRecords ?? false;
     final budget = finState.budget;
     final hasBudgetData =
-        budget.budgetCapCents != null ||
-        budget.netPaidCents > 0 ||
-        budget.remainingReserveCents > 0;
+        isFamily &&
+        (budget.budgetCapCents != null ||
+            budget.netPaidCents > 0 ||
+            budget.remainingReserveCents > 0);
+    final topTasks = siteState.topFourOpenTasks;
     final recentRecords = recState.records.take(4).toList(growable: false);
     final pending = recState.currentProjectPending;
     final cs = Theme.of(context).colorScheme;
@@ -158,9 +170,27 @@ class HomePage extends ConsumerWidget {
                             color: cs.onSurfaceVariant,
                           ),
                         ),
+                      if (siteState.unresolvedIssueCount > 0)
+                        ActionChip(
+                          avatar: Icon(
+                            Icons.build_circle_outlined,
+                            size: 18,
+                            color: cs.error,
+                          ),
+                          label: Text(
+                            '待整改 ${siteState.unresolvedIssueCount} 项',
+                          ),
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const SitePage(initialTab: 2),
+                              ),
+                            );
+                          },
+                        ),
                     ],
                   ),
-                // 有预算或支出数据时展示可见预算余额；无数据时不显示空统计卡片
+                // 仅家庭成员可见预算概览；无数据时不显示空卡片
                 if (hasBudgetData) ...[
                   const SizedBox(height: 14),
                   Card.outlined(
@@ -244,37 +274,56 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
                 const SizedBox(height: 16),
-                // 快捷操作入口（按权限显隐：仅所有者显示“邀请家人”）
+                // 快捷操作入口（严格按角色权限显隐）
                 Wrap(
                   spacing: 12,
                   runSpacing: 12,
                   children: [
-                    FilledButton.icon(
+                    if (canWrite)
+                      FilledButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const ComposeRecordPage(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.add_a_photo_outlined),
+                        label: Text(
+                          recState.composeDraft.isEmpty ? '随手拍' : '继续编辑草稿',
+                        ),
+                      ),
+                    if (isFamily) ...[
+                      FilledButton.tonalIcon(
+                        onPressed: () => showAddTransactionDialog(context, ref),
+                        icon: const Icon(Icons.payments_outlined),
+                        label: const Text('记一笔'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () => showCreateItemDialog(context, ref),
+                        icon: const Icon(Icons.add_shopping_cart_outlined),
+                        label: const Text('加物品'),
+                      ),
+                    ],
+                    FilledButton.tonalIcon(
                       onPressed: () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => const ComposeRecordPage(),
+                            builder: (_) => const SitePage(),
                           ),
                         );
                       },
-                      icon: const Icon(Icons.add_a_photo_outlined),
-                      label: Text(
-                        recState.composeDraft.isEmpty ? '随手拍' : '继续编辑草稿',
-                      ),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => showAddTransactionDialog(context, ref),
-                      icon: const Icon(Icons.payments_outlined),
-                      label: const Text('记一笔'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => showCreateItemDialog(context, ref),
-                      icon: const Icon(Icons.add_shopping_cart_outlined),
-                      label: const Text('加物品'),
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: const Text('施工与验收'),
                     ),
                     if (activeProject?.isOwner == true)
                       OutlinedButton.icon(
-                        onPressed: () => _quickCreateInvite(context, ref),
+                        onPressed: () => _quickCreateInvite(
+                          context,
+                          ref,
+                          role: 'family_admin',
+                          roleLabel: '家庭管理员',
+                        ),
                         icon: const Icon(Icons.person_add_alt_1_outlined),
                         label: const Text('邀请家人'),
                       ),
@@ -285,6 +334,56 @@ class HomePage extends ConsumerWidget {
                     ),
                   ],
                 ),
+                // 当前节点最优先 4 条待办
+                if (topTasks.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(child: Text('当前优先待办', style: tt.titleMedium)),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => const SitePage(initialTab: 0),
+                            ),
+                          );
+                        },
+                        child: const Text('查看全部'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Card.outlined(
+                    child: Column(
+                      children: [
+                        for (int i = 0; i < topTasks.length; i++) ...[
+                          if (i > 0) const Divider(height: 1),
+                          CheckboxListTile(
+                            value: topTasks[i].isDone,
+                            onChanged: isFamily
+                                ? (_) => ref
+                                      .read(siteControllerProvider.notifier)
+                                      .toggleTask(topTasks[i])
+                                : null,
+                            title: Text(topTasks[i].title),
+                            subtitle:
+                                topTasks[i].stageName.isNotEmpty ||
+                                    topTasks[i].dueDate.isNotEmpty
+                                ? Text(
+                                    [
+                                      if (topTasks[i].stageName.isNotEmpty)
+                                        topTasks[i].stageName,
+                                      if (topTasks[i].dueDate.isNotEmpty)
+                                        '截止 ${topTasks[i].dueDate}',
+                                    ].join(' · '),
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 // 暂未发出提醒
                 if (pending.isNotEmpty) ...[
                   const SizedBox(height: 16),
@@ -327,23 +426,27 @@ class HomePage extends ConsumerWidget {
                           Text('还没有装修现场记录', style: tt.titleSmall),
                           const SizedBox(height: 6),
                           Text(
-                            '逛建材市场或跑工地时，拍一张照片或记一句话，家人手机和电脑会实时同步看到。',
+                            canWrite
+                                ? '逛建材市场或跑工地时，拍一张照片或记一句话，项目成员会及时看到。'
+                                : '当前暂无共享给访客的施工记录。',
                             style: tt.bodyMedium?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          FilledButton.tonalIcon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const ComposeRecordPage(),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.add_a_photo_outlined),
-                            label: const Text('去记第一条'),
-                          ),
+                          if (canWrite) ...[
+                            const SizedBox(height: 12),
+                            FilledButton.tonalIcon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const ComposeRecordPage(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.add_a_photo_outlined),
+                              label: const Text('去记第一条'),
+                            ),
+                          ],
                         ],
                       ),
                     ),

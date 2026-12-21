@@ -77,14 +77,16 @@ class ItemController extends Notifier<ItemListState> {
   @override
   ItemListState build() {
     final auth = ref.watch(authControllerProvider);
-    final projectId = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject?.id),
+    final activeProject = ref.watch(
+      projectControllerProvider.select((s) => s.activeProject),
     );
-    if (!auth.isAuthenticated || projectId == null) {
+    if (!auth.isAuthenticated ||
+        activeProject == null ||
+        !activeProject.isFamilyMember) {
       return const ItemListState();
     }
-    Future.microtask(() => refresh(projectId: projectId));
-    return ItemListState(projectId: projectId, isLoading: true);
+    Future.microtask(() => refresh(projectId: activeProject.id));
+    return ItemListState(projectId: activeProject.id, isLoading: true);
   }
 
   Future<void> refresh({String? projectId, bool silent = false}) async {

@@ -7,6 +7,7 @@ import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
+import 'package:renojot/features/site/site_controller.dart';
 import 'package:uuid/uuid.dart';
 
 class RecordListState {
@@ -16,6 +17,10 @@ class RecordListState {
     this.pendingDrafts = const [],
     this.composeDraft = const ComposeDraft(),
     this.filterAuthorId,
+    this.filterRoom,
+    this.filterWall,
+    this.filterStage,
+    this.searchQuery = '',
     this.selectedRecordId,
     this.fileToken,
     this.isLoading = false,
@@ -28,18 +33,84 @@ class RecordListState {
   final List<PendingRecordDraft> pendingDrafts;
   final ComposeDraft composeDraft;
   final String? filterAuthorId;
+  final String? filterRoom;
+  final String? filterWall;
+  final String? filterStage;
+  final String searchQuery;
   final String? selectedRecordId;
   final String? fileToken;
   final bool isLoading;
   final bool isRealtimeConnected;
   final String? errorMessage;
 
-  List<SiteRecord> get visibleRecords {
-    if (filterAuthorId == null || filterAuthorId!.isEmpty) {
-      return records;
+  bool get hasActiveFilters =>
+      (filterAuthorId != null && filterAuthorId!.isNotEmpty) ||
+      (filterRoom != null && filterRoom!.isNotEmpty) ||
+      (filterWall != null && filterWall!.isNotEmpty) ||
+      (filterStage != null && filterStage!.isNotEmpty) ||
+      searchQuery.trim().isNotEmpty;
+
+  List<String> get availableRooms {
+    final set = <String>{};
+    for (final r in records) {
+      if (r.roomName.trim().isNotEmpty) set.add(r.roomName.trim());
     }
+    return set.toList()..sort();
+  }
+
+  List<String> get availableWalls {
+    final set = <String>{};
+    for (final r in records) {
+      if (filterRoom != null &&
+          filterRoom!.isNotEmpty &&
+          r.roomName.trim() != filterRoom) {
+        continue;
+      }
+      if (r.wallLabel.trim().isNotEmpty) set.add(r.wallLabel.trim());
+    }
+    return set.toList()..sort();
+  }
+
+  List<String> get availableStages {
+    final set = <String>{};
+    for (final r in records) {
+      if (r.stageName.trim().isNotEmpty) set.add(r.stageName.trim());
+    }
+    return set.toList()..sort();
+  }
+
+  List<SiteRecord> get visibleRecords {
+    final q = searchQuery.trim().toLowerCase();
     return records
-        .where((r) => r.createdBy == filterAuthorId)
+        .where((r) {
+          if (filterAuthorId != null &&
+              filterAuthorId!.isNotEmpty &&
+              r.createdBy != filterAuthorId) {
+            return false;
+          }
+          if (filterRoom != null &&
+              filterRoom!.isNotEmpty &&
+              r.roomName.trim() != filterRoom) {
+            return false;
+          }
+          if (filterWall != null &&
+              filterWall!.isNotEmpty &&
+              r.wallLabel.trim() != filterWall) {
+            return false;
+          }
+          if (filterStage != null &&
+              filterStage!.isNotEmpty &&
+              r.stageName.trim() != filterStage) {
+            return false;
+          }
+          if (q.isNotEmpty) {
+            final hay =
+                '${r.content} ${r.roomName} ${r.wallLabel} ${r.stageName} ${r.authorName}'
+                    .toLowerCase();
+            if (!hay.contains(q)) return false;
+          }
+          return true;
+        })
         .toList(growable: false);
   }
 
@@ -69,6 +140,13 @@ class RecordListState {
     ComposeDraft? composeDraft,
     String? filterAuthorId,
     bool clearFilterAuthor = false,
+    String? filterRoom,
+    bool clearFilterRoom = false,
+    String? filterWall,
+    bool clearFilterWall = false,
+    String? filterStage,
+    bool clearFilterStage = false,
+    String? searchQuery,
     String? selectedRecordId,
     bool clearSelectedRecord = false,
     String? fileToken,
@@ -86,6 +164,10 @@ class RecordListState {
       filterAuthorId: clearFilterAuthor
           ? null
           : (filterAuthorId ?? this.filterAuthorId),
+      filterRoom: clearFilterRoom ? null : (filterRoom ?? this.filterRoom),
+      filterWall: clearFilterWall ? null : (filterWall ?? this.filterWall),
+      filterStage: clearFilterStage ? null : (filterStage ?? this.filterStage),
+      searchQuery: searchQuery ?? this.searchQuery,
       selectedRecordId: clearSelectedRecord
           ? null
           : (selectedRecordId ?? this.selectedRecordId),
@@ -150,11 +232,22 @@ class RecordController extends Notifier<RecordListState> {
             if (state.projectId == projectId) {
               await refresh(projectId: projectId, silent: true);
               await ref
-                  .read(itemControllerProvider.notifier)
+                  .read(siteControllerProvider.notifier)
                   .refresh(projectId: projectId, silent: true);
-              await ref
-                  .read(financeControllerProvider.notifier)
-                  .refresh(projectId: projectId, silent: true);
+              final isFamily =
+                  ref
+                      .read(projectControllerProvider)
+                      .activeProject
+                      ?.isFamilyMember ??
+                  false;
+              if (isFamily) {
+                await ref
+                    .read(itemControllerProvider.notifier)
+                    .refresh(projectId: projectId, silent: true);
+                await ref
+                    .read(financeControllerProvider.notifier)
+                    .refresh(projectId: projectId, silent: true);
+              }
             }
           });
         },
@@ -196,7 +289,6 @@ class RecordController extends Notifier<RecordListState> {
         return;
       }
       if (e.isAccessLost) {
-        // 撤权后立即清理本地记录缓存与订阅
         await _teardownRealtime();
         state = const RecordListState();
         await ref
@@ -217,12 +309,51 @@ class RecordController extends Notifier<RecordListState> {
         .read(projectControllerProvider.notifier)
         .loadProjects(preferProjectId: targetId);
     await _switchProject(targetId);
+    await ref
+        .read(siteControllerProvider.notifier)
+        .refresh(projectId: targetId, silent: true);
   }
 
   void setFilterAuthor(String? authorId) {
     state = state.copyWith(
       filterAuthorId: authorId,
       clearFilterAuthor: authorId == null || authorId.isEmpty,
+    );
+  }
+
+  void setFilterRoom(String? room) {
+    state = state.copyWith(
+      filterRoom: room,
+      clearFilterRoom: room == null || room.isEmpty,
+      clearFilterWall: true,
+    );
+  }
+
+  void setFilterWall(String? wall) {
+    state = state.copyWith(
+      filterWall: wall,
+      clearFilterWall: wall == null || wall.isEmpty,
+    );
+  }
+
+  void setFilterStage(String? stage) {
+    state = state.copyWith(
+      filterStage: stage,
+      clearFilterStage: stage == null || stage.isEmpty,
+    );
+  }
+
+  void setSearchQuery(String query) {
+    state = state.copyWith(searchQuery: query);
+  }
+
+  void clearFilters() {
+    state = state.copyWith(
+      clearFilterAuthor: true,
+      clearFilterRoom: true,
+      clearFilterWall: true,
+      clearFilterStage: true,
+      searchQuery: '',
     );
   }
 
@@ -245,7 +376,9 @@ class RecordController extends Notifier<RecordListState> {
   Future<({bool synced, String? error})> submitRecord({
     required String content,
     required String roomName,
+    String wallLabel = '',
     required String stageName,
+    String visibility = 'family',
     required List<PickedAttachment> files,
     String? existingClientOpId,
   }) async {
@@ -269,7 +402,9 @@ class RecordController extends Notifier<RecordListState> {
             projectId: projectId,
             content: trimmedContent,
             roomName: roomName,
+            wallLabel: wallLabel,
             stageName: stageName,
+            visibility: visibility,
             clientOpId: opId,
             files: files,
           );
@@ -292,7 +427,9 @@ class RecordController extends Notifier<RecordListState> {
           projectId: projectId,
           content: trimmedContent,
           roomName: roomName.trim(),
+          wallLabel: wallLabel.trim(),
           stageName: stageName.trim(),
+          visibility: visibility,
           files: List.unmodifiable(files),
           createdAt: DateTime.now(),
           errorMessage: e.message,
@@ -332,7 +469,9 @@ class RecordController extends Notifier<RecordListState> {
             projectId: draft.projectId,
             content: draft.content,
             roomName: draft.roomName,
+            wallLabel: draft.wallLabel,
             stageName: draft.stageName,
+            visibility: draft.visibility,
             clientOpId: draft.clientOpId,
             files: draft.files,
           );

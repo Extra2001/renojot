@@ -45,7 +45,7 @@ func RegisterRoutes(se *core.ServeEvent) {
 
 func handleListItems(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -138,7 +138,7 @@ type createItemReq struct {
 
 func handleCreateItem(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -206,7 +206,7 @@ func handleCreateItem(e *core.RequestEvent) error {
 func handleGetItem(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	detail, err := loadItemDetail(e.App, projectID, itemID)
@@ -244,7 +244,7 @@ type updateItemReq struct {
 func handleUpdateItem(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -403,10 +403,22 @@ func handleUpdateItem(e *core.RequestEvent) error {
 			return err
 		}
 
-		// 更换选定型号后，已有已发/已确认的交底卡需重新确认（旧版本完整保留）。
+		// 更换选定型号后，已有已发/已确认的交底卡需重新确认，并重开受影响的前置待办。
 		if modelChanged {
 			if err := markHandoffsNeedsReconfirm(txApp, projectID, itemID); err != nil {
 				return err
+			}
+			if doneTasks, tErr := txApp.FindAllRecords("tasks", dbx.HashExp{
+				"project":       projectID,
+				"relatedItemId": itemID,
+				"status":        "done",
+			}); tErr == nil {
+				for _, tk := range doneTasks {
+					tk.Set("status", "open")
+					if err := txApp.Save(tk); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		return nil
@@ -462,7 +474,7 @@ type candidateReq struct {
 func handleCreateCandidate(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -523,7 +535,7 @@ func handleUpdateCandidate(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
 	candID := e.Request.PathValue("candId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -624,7 +636,7 @@ func handleCreateQuote(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
 	candID := e.Request.PathValue("candId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -676,7 +688,7 @@ type createHandoffReq struct {
 func handleCreateHandoff(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -780,7 +792,7 @@ func handleUpdateHandoffStatus(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	itemID := e.Request.PathValue("itemId")
 	handoffID := e.Request.PathValue("handoffId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -826,7 +838,7 @@ type createRecordLinkReq struct {
 
 func handleCreateRecordLink(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -894,7 +906,7 @@ func handleCreateRecordLink(e *core.RequestEvent) error {
 func handleDeleteRecordLink(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	linkID := e.Request.PathValue("linkId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	link, err := e.App.FindRecordById("record_links", linkID)
@@ -945,7 +957,7 @@ func existingSourceRowSet(app core.App, projectID string) map[string]bool {
 
 func handlePreviewCSV(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	raw, err := extractCSVBytes(e)
@@ -961,7 +973,7 @@ func handlePreviewCSV(e *core.RequestEvent) error {
 
 func handleCommitCSV(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	raw, err := extractCSVBytes(e)
@@ -1032,7 +1044,7 @@ func handleCommitCSV(e *core.RequestEvent) error {
 
 func handleExportItemsCSV(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 

@@ -21,10 +21,13 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
 
   late final TextEditingController _contentController;
   late final TextEditingController _roomController;
+  late final TextEditingController _wallController;
   late final TextEditingController _stageController;
+  late bool _shareWithExternal;
   late List<PickedAttachment> _files;
   late String _clientOpId;
   bool _submitting = false;
+  bool _submitted = false;
   bool _showOptionalMeta = false;
   String? _error;
 
@@ -37,20 +40,29 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
   void initState() {
     super.initState();
     final draft = ref.read(recordControllerProvider).composeDraft;
+    final activeProject = ref.read(projectControllerProvider).activeProject;
     _contentController = TextEditingController(text: draft.content);
     _roomController = TextEditingController(text: draft.roomName);
+    _wallController = TextEditingController(text: draft.wallLabel);
     _stageController = TextEditingController(text: draft.stageName);
+    _shareWithExternal =
+        (activeProject != null && !activeProject.isFamilyMember) ||
+        draft.visibility == 'shared';
     _files = List<PickedAttachment>.from(draft.files);
     _clientOpId = (draft.clientOpId != null && draft.clientOpId!.isNotEmpty)
         ? draft.clientOpId!
         : _uuid.v4();
-    _showOptionalMeta = draft.roomName.isNotEmpty || draft.stageName.isNotEmpty;
+    _showOptionalMeta =
+        draft.roomName.isNotEmpty ||
+        draft.wallLabel.isNotEmpty ||
+        draft.stageName.isNotEmpty;
   }
 
   @override
   void dispose() {
     _contentController.dispose();
     _roomController.dispose();
+    _wallController.dispose();
     _stageController.dispose();
     super.dispose();
   }
@@ -62,7 +74,9 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
           ComposeDraft(
             content: _contentController.text,
             roomName: _roomController.text,
+            wallLabel: _wallController.text,
             stageName: _stageController.text,
+            visibility: _shareWithExternal ? 'shared' : 'family',
             files: List.unmodifiable(_files),
             clientOpId: _clientOpId,
           ),
@@ -155,12 +169,18 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
       _error = null;
     });
 
+    final activeProject = ref.read(projectControllerProvider).activeProject;
+    final visibility = (activeProject != null && !activeProject.isFamilyMember)
+        ? 'shared'
+        : (_shareWithExternal ? 'shared' : 'family');
     final result = await ref
         .read(recordControllerProvider.notifier)
         .submitRecord(
           content: _contentController.text,
           roomName: _roomController.text,
+          wallLabel: _wallController.text,
           stageName: _stageController.text,
+          visibility: visibility,
           files: _files,
           existingClientOpId: _clientOpId,
         );
@@ -169,10 +189,12 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
     setState(() => _submitting = false);
 
     if (result.synced) {
+      _submitted = true;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已保存')));
       Navigator.of(context).pop(true);
     } else if (result.error != null && result.error!.contains('暂存')) {
+      _submitted = true;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(result.error!)));
       Navigator.of(context).pop(false);
@@ -185,6 +207,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
     setState(() {
       _contentController.clear();
       _roomController.clear();
+      _wallController.clear();
       _stageController.clear();
       _files.clear();
       _clientOpId = _uuid.v4();
@@ -201,7 +224,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop && !_submitting) {
+        if (didPop && !_submitting && !_submitted) {
           _saveDraft();
         }
       },
@@ -227,7 +250,9 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
-                        '当前项目：${activeProject.name}（默认仅家庭成员可见）',
+                        activeProject.isFamilyMember
+                            ? '当前项目：${activeProject.name}（${_shareWithExternal ? '施工方与访客可见' : '仅家庭成员可见'}）'
+                            : '当前项目：${activeProject.name}（施工协作记录将对项目成员共享）',
                         style: tt.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -277,10 +302,25 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                               ? Icons.expand_less
                               : Icons.expand_more,
                         ),
-                        label: const Text('房间 / 阶段（选填）'),
+                        label: const Text('房间 / 墙面 / 阶段（选填）'),
                       ),
                     ],
                   ),
+                  if (activeProject?.isFamilyMember == true) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _shareWithExternal,
+                      onChanged: _submitting
+                          ? null
+                          : (v) {
+                              setState(() => _shareWithExternal = v);
+                              _saveDraft();
+                            },
+                      title: const Text('共享给施工方与访客'),
+                      subtitle: const Text('关闭时仅家庭成员可见，开启后可用于验收留证或工地交底'),
+                    ),
+                  ],
                   if (_showOptionalMeta) ...[
                     const SizedBox(height: 12),
                     Wrap(
@@ -288,7 +328,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                       runSpacing: 12,
                       children: [
                         SizedBox(
-                          width: 240,
+                          width: 210,
                           child: TextField(
                             controller: _roomController,
                             onChanged: (_) => _saveDraft(),
@@ -300,13 +340,25 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                           ),
                         ),
                         SizedBox(
-                          width: 240,
+                          width: 210,
+                          child: TextField(
+                            controller: _wallController,
+                            onChanged: (_) => _saveDraft(),
+                            decoration: const InputDecoration(
+                              labelText: '墙面（选填）',
+                              hintText: '例如：北墙、电视墙',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 210,
                           child: TextField(
                             controller: _stageController,
                             onChanged: (_) => _saveDraft(),
                             decoration: const InputDecoration(
                               labelText: '施工阶段（选填）',
-                              hintText: '例如：水电、定制、采购',
+                              hintText: '例如：水电、防水、定制',
                               border: OutlineInputBorder(),
                             ),
                           ),

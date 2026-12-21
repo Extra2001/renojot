@@ -147,7 +147,7 @@ class ProjectController extends Notifier<ProjectState> {
     try {
       final members = await repo.listMembers(projectId);
       var invitations = const <InvitationInfo>[];
-      if (project.isOwner) {
+      if (project.isFamilyMember) {
         invitations = await repo.listInvitations(projectId);
       }
       if (state.activeProjectId != projectId) return;
@@ -186,14 +186,16 @@ class ProjectController extends Notifier<ProjectState> {
     return joined;
   }
 
-  Future<InvitationInfo> createInvitation() async {
+  Future<InvitationInfo> createInvitation({
+    String role = 'family_admin',
+  }) async {
     final proj = state.activeProject;
     if (proj == null) {
       throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
     }
     final created = await ref
         .read(projectRepositoryProvider)
-        .createInvitation(projectId: proj.id);
+        .createInvitation(projectId: proj.id, role: role);
     await loadProjectDetails(proj.id);
     return created;
   }

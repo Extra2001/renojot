@@ -7,6 +7,7 @@ import 'package:renojot/data/repositories/finance_repository.dart';
 import 'package:renojot/data/repositories/item_repository.dart';
 import 'package:renojot/data/repositories/project_repository.dart';
 import 'package:renojot/data/repositories/record_repository.dart';
+import 'package:renojot/data/repositories/site_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
@@ -36,6 +37,10 @@ final itemRepositoryProvider = Provider<ItemRepository>((ref) {
 
 final financeRepositoryProvider = Provider<FinanceRepository>((ref) {
   return FinanceRepository(ref.watch(pbClientHolderProvider));
+});
+
+final siteRepositoryProvider = Provider<SiteRepository>((ref) {
+  return SiteRepository(ref.watch(pbClientHolderProvider));
 });
 
 class ThemeModeController extends Notifier<ThemeMode> {

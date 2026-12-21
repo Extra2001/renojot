@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,7 +17,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// RegisterRoutes mounts M2 budget & transaction ledger APIs under /api/renovation/v1.
+// RegisterRoutes mounts M2/M3 budget, contract, change order, and transaction ledger APIs under /api/renovation/v1.
+// All routes strictly require family membership (owner / family_admin); collaborators & guests are denied.
 func RegisterRoutes(se *core.ServeEvent) {
 	authed := se.Router.Group("/api/renovation/v1")
 	authed.Bind(apis.RequireAuth("users"))
@@ -28,9 +30,15 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.POST("/projects/{id}/transactions", handleCreateTransaction)
 	authed.PATCH("/projects/{id}/transactions/{txId}/settle", handleSettleRefund)
 	authed.GET("/projects/{id}/export/transactions.csv", handleExportTransactionsCSV)
+
+	// M3 合同分期与变更单（仅家庭成员可见）
+	authed.GET("/projects/{id}/contracts", handleListContracts)
+	authed.POST("/projects/{id}/contracts", handleCreateContract)
+	authed.POST("/projects/{id}/contracts/{contractId}/changes", handleCreateChange)
+	authed.POST("/projects/{id}/contracts/{contractId}/changes/{changeId}/decide", handleDecideChange)
 }
 
-// LoadProjectBudgetSummary loads authoritative items & transactions from DB and computes the 6 formulas.
+// LoadProjectBudgetSummary loads authoritative items, contracts, approved changes, and transactions from DB.
 func LoadProjectBudgetSummary(app core.App, projectID string) (ProjectBudgetSummary, error) {
 	proj, err := app.FindRecordById("projects", projectID)
 	if err != nil {
@@ -70,18 +78,39 @@ func LoadProjectBudgetSummary(app core.App, projectID string) (ProjectBudgetSumm
 		txInputs = append(txInputs, TxInput{
 			ID:          t.Id,
 			ItemID:      t.GetString("item"),
+			ContractID:  t.GetString("contract"),
 			TxType:      t.GetString("txType"),
 			Status:      t.GetString("status"),
 			AmountCents: int64(t.GetInt("amountCents")),
 		})
 	}
 
-	return ComputeProjectBudget(capCents, itemInputs, txInputs), nil
+	var contractInputs []ContractBudgetInput
+	if contractRecs, err := app.FindAllRecords("contracts", dbx.HashExp{"project": projectID}); err == nil {
+		approvedDelta := make(map[string]int64)
+		if changeRecs, cErr := app.FindAllRecords("changes", dbx.HashExp{"project": projectID, "status": "approved"}); cErr == nil {
+			for _, ch := range changeRecs {
+				approvedDelta[ch.GetString("contract")] += int64(ch.GetInt("deltaCents"))
+			}
+		}
+		for _, c := range contractRecs {
+			contractInputs = append(contractInputs, ContractBudgetInput{
+				ID:                           c.Id,
+				Title:                        c.GetString("title"),
+				Status:                       c.GetString("status"),
+				BaseAmountCents:              int64(c.GetInt("baseAmountCents")),
+				SoftFurnishingAllowanceCents: int64(c.GetInt("softFurnishingAllowanceCents")),
+				ApprovedChangeDeltaCents:     approvedDelta[c.Id],
+			})
+		}
+	}
+
+	return ComputeProjectBudget(capCents, itemInputs, txInputs, contractInputs...), nil
 }
 
 func handleGetBudget(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	summary, err := LoadProjectBudgetSummary(e.App, projectID)
@@ -97,7 +126,7 @@ type updateBudgetCapReq struct {
 
 func handleUpdateBudgetCap(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 	var req updateBudgetCapReq
@@ -132,7 +161,7 @@ func handleUpdateBudgetCap(e *core.RequestEvent) error {
 
 func handleListTransactions(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -145,6 +174,10 @@ func handleListTransactions(e *core.RequestEvent) error {
 	if itemID := strings.TrimSpace(e.Request.URL.Query().Get("itemId")); itemID != "" {
 		filter += " && item = {:itemId}"
 		params["itemId"] = itemID
+	}
+	if contractID := strings.TrimSpace(e.Request.URL.Query().Get("contractId")); contractID != "" {
+		filter += " && contract = {:contractId}"
+		params["contractId"] = contractID
 	}
 	if txType := strings.TrimSpace(e.Request.URL.Query().Get("txType")); txType != "" {
 		filter += " && txType = {:txType}"
@@ -162,22 +195,33 @@ func handleListTransactions(e *core.RequestEvent) error {
 			itemNames[it.Id] = it.GetString("name")
 		}
 	}
+	contractTitles := make(map[string]string)
+	if allContracts, err := e.App.FindAllRecords("contracts", dbx.HashExp{"project": projectID}); err == nil {
+		for _, c := range allContracts {
+			contractTitles[c.Id] = c.GetString("title")
+		}
+	}
 
 	out := make([]map[string]any, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, SerializeTransaction(r, itemNames[r.GetString("item")]))
+		name := itemNames[r.GetString("item")]
+		if name == "" {
+			name = contractTitles[r.GetString("contract")]
+		}
+		out = append(out, SerializeTransaction(r, name))
 	}
 	return e.JSON(http.StatusOK, map[string]any{"items": out})
 }
 
 type createTransactionReq struct {
 	ItemID                   string `json:"itemId"`
+	ContractID               string `json:"contractId"`
 	Category                 string `json:"category"`
-	TxType                   string `json:"txType"`       // expense | refund
-	PaymentStage             string `json:"paymentStage"` // full | deposit | balance | install | other
+	TxType                   string `json:"txType"`
+	PaymentStage             string `json:"paymentStage"`
 	AmountCents              int64  `json:"amountCents"`
-	Status                   string `json:"status"`     // settled | pending_refund
-	RefundKind               string `json:"refundKind"` // price_drop | rebuy | cancel
+	Status                   string `json:"status"`
+	RefundKind               string `json:"refundKind"`
 	OriginalTransactionID    string `json:"originalTransactionId"`
 	AdjustItemConfirmedTotal bool   `json:"adjustItemConfirmedTotal"`
 	NewConfirmedTotalCents   *int64 `json:"newConfirmedTotalCents"`
@@ -188,7 +232,7 @@ type createTransactionReq struct {
 
 func handleCreateTransaction(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -198,6 +242,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 	}
 	if req.AmountCents <= 0 {
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_amount", "金额必须大于 0", nil)
+	}
+	if strings.TrimSpace(req.ItemID) != "" && strings.TrimSpace(req.ContractID) != "" {
+		return authz.WriteError(e, http.StatusBadRequest, "ambiguous_target", "每笔付款只能归属一个核算行（物品或合同二选一）", nil)
 	}
 
 	txType := strings.TrimSpace(req.TxType)
@@ -249,29 +296,23 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 	}
 	clientOpID := strings.TrimSpace(req.ClientOpID)
 
-	// 幂等去重：相同 clientOpId 重复提交绝不重复扣款
 	if clientOpID != "" {
 		if existing, err := e.App.FindFirstRecordByFilter(
 			"transactions",
 			"project = {:project} && createdBy = {:user} && clientOpId = {:opId}",
 			dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": clientOpID},
 		); err == nil && existing != nil {
-			itemName := ""
-			if iid := existing.GetString("item"); iid != "" {
-				if it, err := e.App.FindRecordById("items", iid); err == nil {
-					itemName = it.GetString("name")
-				}
-			}
-			return e.JSON(http.StatusOK, SerializeTransaction(existing, itemName))
+			return e.JSON(http.StatusOK, SerializeTransaction(existing, resolveTxTargetName(e.App, existing)))
 		}
 	}
 
 	var (
 		errBadItem         = errors.New("bad_item")
+		errBadContract     = errors.New("bad_contract")
 		errBadOriginalTx   = errors.New("bad_original_tx")
 		errRefundExceeds   = errors.New("refund_exceeds_original")
 		savedTx            *core.Record
-		linkedItemName     string
+		linkedName         string
 		returnedIdempotent bool
 	)
 
@@ -283,12 +324,14 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 				dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": clientOpID},
 			); err == nil && existing != nil {
 				savedTx = existing
+				linkedName = resolveTxTargetName(txApp, existing)
 				returnedIdempotent = true
 				return nil
 			}
 		}
 
 		itemID := strings.TrimSpace(req.ItemID)
+		contractID := strings.TrimSpace(req.ContractID)
 		category := strings.TrimSpace(req.Category)
 		var itemRec *core.Record
 
@@ -301,7 +344,6 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			if err != nil || origTx.GetString("project") != projectID || origTx.GetString("txType") != "expense" {
 				return errBadOriginalTx
 			}
-			// 校验累计退款不超过原交易实付金额
 			prevRefunds, err := txApp.FindAllRecords(
 				"transactions",
 				dbx.HashExp{
@@ -323,6 +365,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			if itemID == "" {
 				itemID = origTx.GetString("item")
 			}
+			if contractID == "" {
+				contractID = origTx.GetString("contract")
+			}
 			if category == "" {
 				category = origTx.GetString("category")
 			}
@@ -334,9 +379,19 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 				return errBadItem
 			}
 			itemRec = rec
-			linkedItemName = rec.GetString("name")
+			linkedName = rec.GetString("name")
 			if category == "" {
 				category = rec.GetString("category")
+			}
+		}
+		if contractID != "" {
+			cRec, err := txApp.FindRecordById("contracts", contractID)
+			if err != nil || cRec.GetString("project") != projectID {
+				return errBadContract
+			}
+			linkedName = cRec.GetString("title")
+			if category == "" {
+				category = cRec.GetString("category")
 			}
 		}
 
@@ -348,6 +403,7 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 		rec := core.NewRecord(txCol)
 		rec.Set("project", projectID)
 		rec.Set("item", itemID)
+		rec.Set("contract", contractID)
 		rec.Set("createdBy", e.Auth.Id)
 		rec.Set("authorName", authz.DisplayNameForUser(e.Auth))
 		rec.Set("category", category)
@@ -364,7 +420,6 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			return err
 		}
 
-		// 降价退款且已到账：可同步调低关联物品成交总额
 		if txType == "refund" && refundKind == "price_drop" && status == "settled" && itemRec != nil {
 			if req.NewConfirmedTotalCents != nil && *req.NewConfirmedTotalCents >= 0 {
 				itemRec.Set("confirmedTotalCentsStr", FormatOptionalInt64(req.NewConfirmedTotalCents))
@@ -395,6 +450,8 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 		switch {
 		case errors.Is(err, errBadItem):
 			return authz.WriteError(e, http.StatusBadRequest, "invalid_item", "关联物品不存在或不属于当前项目", nil)
+		case errors.Is(err, errBadContract):
+			return authz.WriteError(e, http.StatusBadRequest, "invalid_contract", "关联合同不存在或不属于当前项目", nil)
 		case errors.Is(err, errBadOriginalTx):
 			return authz.WriteError(e, http.StatusBadRequest, "invalid_original_tx", "退款必须关联当前项目内的有效支出记录", nil)
 		case errors.Is(err, errRefundExceeds):
@@ -408,13 +465,13 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 	if returnedIdempotent {
 		code = http.StatusOK
 	}
-	return e.JSON(code, SerializeTransaction(savedTx, linkedItemName))
+	return e.JSON(code, SerializeTransaction(savedTx, linkedName))
 }
 
 func handleSettleRefund(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	txID := e.Request.PathValue("txId")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -429,18 +486,229 @@ func handleSettleRefund(e *core.RequestEvent) error {
 	if err := e.App.Save(rec); err != nil {
 		return e.InternalServerError("更新退款状态失败", err)
 	}
-	itemName := ""
-	if iid := rec.GetString("item"); iid != "" {
-		if it, err := e.App.FindRecordById("items", iid); err == nil {
-			itemName = it.GetString("name")
+	return e.JSON(http.StatusOK, SerializeTransaction(rec, resolveTxTargetName(e.App, rec)))
+}
+
+// ===== 合同与变更单 =====
+
+type installmentItem struct {
+	Label       string `json:"label"`
+	AmountCents int64  `json:"amountCents"`
+	DueStage    string `json:"dueStage"`
+}
+
+func handleListContracts(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+
+	contracts, err := e.App.FindRecordsByFilter("contracts", "project = {:project}", "created", 100, 0, dbx.Params{"project": projectID})
+	if err != nil {
+		return e.InternalServerError("读取合同列表失败", err)
+	}
+	changes, _ := e.App.FindRecordsByFilter("changes", "project = {:project}", "-created", 500, 0, dbx.Params{"project": projectID})
+	changesByContract := make(map[string][]map[string]any)
+	for _, ch := range changes {
+		cid := ch.GetString("contract")
+		changesByContract[cid] = append(changesByContract[cid], serializeChange(ch))
+	}
+
+	budget, err := LoadProjectBudgetSummary(e.App, projectID)
+	if err != nil {
+		return e.InternalServerError("计算合同预算失败", err)
+	}
+
+	out := make([]map[string]any, 0, len(contracts))
+	for _, c := range contracts {
+		out = append(out, serializeContract(c, budget.ContractRows[c.Id], changesByContract[c.Id]))
+	}
+	return e.JSON(http.StatusOK, map[string]any{
+		"items":  out,
+		"budget": budget,
+	})
+}
+
+type createContractReq struct {
+	Title                        string            `json:"title"`
+	VendorName                   string            `json:"vendorName"`
+	Category                     string            `json:"category"`
+	BaseAmountCents              int64             `json:"baseAmountCents"`
+	SoftFurnishingAllowanceCents int64             `json:"softFurnishingAllowanceCents"`
+	Installments                 []installmentItem `json:"installments"`
+	Notes                        string            `json:"notes"`
+}
+
+func handleCreateContract(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+
+	var req createContractReq
+	if err := e.BindBody(&req); err != nil {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_body", "请求参数格式不正确", nil)
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_title", "请填写合同名称", nil)
+	}
+	if req.BaseAmountCents < 0 || req.SoftFurnishingAllowanceCents < 0 {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_amount", "合同金额不能为负数", nil)
+	}
+	instBytes, _ := json.Marshal(req.Installments)
+
+	col, err := e.App.FindCollectionByNameOrId("contracts")
+	if err != nil {
+		return e.InternalServerError("读取合同集合失败", err)
+	}
+	c := core.NewRecord(col)
+	c.Set("project", projectID)
+	c.Set("createdBy", e.Auth.Id)
+	c.Set("title", title)
+	c.Set("vendorName", strings.TrimSpace(req.VendorName))
+	c.Set("category", strings.TrimSpace(req.Category))
+	c.Set("baseAmountCents", req.BaseAmountCents)
+	c.Set("softFurnishingAllowanceCents", req.SoftFurnishingAllowanceCents)
+	c.Set("installmentsJson", string(instBytes))
+	c.Set("status", "active")
+	c.Set("notes", strings.TrimSpace(req.Notes))
+	if err := e.App.Save(c); err != nil {
+		return e.InternalServerError("创建合同失败", err)
+	}
+
+	budget, _ := LoadProjectBudgetSummary(e.App, projectID)
+	return e.JSON(http.StatusCreated, serializeContract(c, budget.ContractRows[c.Id], nil))
+}
+
+type createChangeReq struct {
+	Title        string `json:"title"`
+	OriginalPlan string `json:"originalPlan"`
+	ProposedPlan string `json:"proposedPlan"`
+	Reason       string `json:"reason"`
+	DeltaCents   int64  `json:"deltaCents"`
+	RecordID     string `json:"recordId"`
+}
+
+func handleCreateChange(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	contractID := e.Request.PathValue("contractId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+
+	cRec, err := e.App.FindRecordById("contracts", contractID)
+	if err != nil || cRec.GetString("project") != projectID {
+		return e.NotFoundError("合同不存在", nil)
+	}
+
+	var req createChangeReq
+	if err := e.BindBody(&req); err != nil {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_body", "请求参数格式不正确", nil)
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_title", "请填写变更事项标题", nil)
+	}
+	recID := strings.TrimSpace(req.RecordID)
+	if recID != "" {
+		if r, rErr := e.App.FindRecordById("records", recID); rErr != nil || r.GetString("project") != projectID {
+			return authz.WriteError(e, http.StatusBadRequest, "invalid_record", "关联记录不存在或不属于当前项目", nil)
 		}
 	}
-	return e.JSON(http.StatusOK, SerializeTransaction(rec, itemName))
+
+	col, err := e.App.FindCollectionByNameOrId("changes")
+	if err != nil {
+		return e.InternalServerError("读取变更单集合失败", err)
+	}
+	ch := core.NewRecord(col)
+	ch.Set("project", projectID)
+	ch.Set("contract", contractID)
+	ch.Set("createdBy", e.Auth.Id)
+	ch.Set("title", title)
+	ch.Set("originalPlan", strings.TrimSpace(req.OriginalPlan))
+	ch.Set("proposedPlan", strings.TrimSpace(req.ProposedPlan))
+	ch.Set("reason", strings.TrimSpace(req.Reason))
+	ch.Set("deltaCents", req.DeltaCents)
+	ch.Set("status", "pending")
+	ch.Set("record", recID)
+	if err := e.App.Save(ch); err != nil {
+		return e.InternalServerError("创建变更单失败", err)
+	}
+	return e.JSON(http.StatusCreated, serializeChange(ch))
+}
+
+type decideChangeReq struct {
+	Decision string `json:"decision"` // approved | rejected
+}
+
+// handleDecideChange atomically approves or rejects a change order.
+// Once approved, the delta is counted into the contract total strictly ONCE.
+func handleDecideChange(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	contractID := e.Request.PathValue("contractId")
+	changeID := e.Request.PathValue("changeId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+
+	var req decideChangeReq
+	if err := e.BindBody(&req); err != nil {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_body", "请求参数格式不正确", nil)
+	}
+	if req.Decision != "approved" && req.Decision != "rejected" {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_decision", "审批结论仅支持批准或拒绝", nil)
+	}
+
+	var (
+		errNotFound = errors.New("not_found")
+		errDecided  = errors.New("already_decided")
+		updatedRec  *core.Record
+	)
+	err := e.App.RunInTransaction(func(txApp core.App) error {
+		ch, err := txApp.FindRecordById("changes", changeID)
+		if err != nil || ch.GetString("project") != projectID || ch.GetString("contract") != contractID {
+			return errNotFound
+		}
+		curStatus := ch.GetString("status")
+		if curStatus == req.Decision {
+			// 重复点击同一审批结论保持幂等，不重复计入差额
+			updatedRec = ch
+			return nil
+		}
+		if curStatus != "pending" {
+			return errDecided
+		}
+		ch.Set("status", req.Decision)
+		ch.Set("decidedBy", e.Auth.Id)
+		ch.Set("decidedByName", authz.DisplayNameForUser(e.Auth))
+		ch.Set("decidedAt", time.Now().UTC())
+		if err := txApp.Save(ch); err != nil {
+			return err
+		}
+		updatedRec = ch
+		return nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, errNotFound):
+			return e.NotFoundError("变更单不存在", nil)
+		case errors.Is(err, errDecided):
+			return authz.WriteError(e, http.StatusConflict, "already_decided", "该变更单已完成审批，请勿重复更改", nil)
+		default:
+			return e.InternalServerError("审批变更单失败", err)
+		}
+	}
+
+	budget, _ := LoadProjectBudgetSummary(e.App, projectID)
+	res := serializeChange(updatedRec)
+	res["budget"] = budget
+	return e.JSON(http.StatusOK, res)
 }
 
 func handleExportTransactionsCSV(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectMember(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -456,17 +724,10 @@ func handleExportTransactionsCSV(e *core.RequestEvent) error {
 		return e.InternalServerError("导出账本失败", err)
 	}
 
-	itemNames := make(map[string]string)
-	if allItems, err := e.App.FindAllRecords("items", dbx.HashExp{"project": projectID}); err == nil {
-		for _, it := range allItems {
-			itemNames[it.Id] = it.GetString("name")
-		}
-	}
-
 	var buf bytes.Buffer
-	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM
+	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"日期", "类型", "付款阶段", "状态", "分类", "关联物品", "金额（元）", "记录人", "备注"})
+	_ = w.Write([]string{"日期", "类型", "付款阶段", "状态", "分类", "关联物品或合同", "金额（元）", "记录人", "备注"})
 	for _, r := range recs {
 		amt := int64(r.GetInt("amountCents"))
 		if r.GetString("txType") == "refund" {
@@ -478,7 +739,7 @@ func handleExportTransactionsCSV(e *core.RequestEvent) error {
 			stageZh(r.GetString("paymentStage")),
 			statusZh(r.GetString("status")),
 			sanitizeCell(r.GetString("category")),
-			sanitizeCell(itemNames[r.GetString("item")]),
+			sanitizeCell(resolveTxTargetName(e.App, r)),
 			formatCents(amt),
 			sanitizeCell(r.GetString("authorName")),
 			sanitizeCell(r.GetString("note")),
@@ -492,13 +753,76 @@ func handleExportTransactionsCSV(e *core.RequestEvent) error {
 	return err
 }
 
+func resolveTxTargetName(app core.App, r *core.Record) string {
+	if iid := r.GetString("item"); iid != "" {
+		if it, err := app.FindRecordById("items", iid); err == nil {
+			return it.GetString("name")
+		}
+	}
+	if cid := r.GetString("contract"); cid != "" {
+		if c, err := app.FindRecordById("contracts", cid); err == nil {
+			return c.GetString("title")
+		}
+	}
+	return ""
+}
+
+func serializeContract(c *core.Record, row RowBudgetSummary, changes []map[string]any) map[string]any {
+	var installments []installmentItem
+	_ = json.Unmarshal([]byte(c.GetString("installmentsJson")), &installments)
+	if installments == nil {
+		installments = make([]installmentItem, 0)
+	}
+	if changes == nil {
+		changes = make([]map[string]any, 0)
+	}
+	return map[string]any{
+		"id":                           c.Id,
+		"projectId":                    c.GetString("project"),
+		"title":                        c.GetString("title"),
+		"vendorName":                   c.GetString("vendorName"),
+		"category":                     c.GetString("category"),
+		"baseAmountCents":              c.GetInt("baseAmountCents"),
+		"softFurnishingAllowanceCents": c.GetInt("softFurnishingAllowanceCents"),
+		"installments":                 installments,
+		"status":                       c.GetString("status"),
+		"notes":                        c.GetString("notes"),
+		"rowBudget":                    row,
+		"changes":                      changes,
+		"created":                      c.GetString("created"),
+	}
+}
+
+func serializeChange(ch *core.Record) map[string]any {
+	decidedAt := ""
+	if !ch.GetDateTime("decidedAt").IsZero() {
+		decidedAt = ch.GetDateTime("decidedAt").Time().UTC().Format(time.RFC3339)
+	}
+	return map[string]any{
+		"id":            ch.Id,
+		"projectId":     ch.GetString("project"),
+		"contractId":    ch.GetString("contract"),
+		"title":         ch.GetString("title"),
+		"originalPlan":  ch.GetString("originalPlan"),
+		"proposedPlan":  ch.GetString("proposedPlan"),
+		"reason":        ch.GetString("reason"),
+		"deltaCents":    ch.GetInt("deltaCents"),
+		"status":        ch.GetString("status"),
+		"decidedByName": ch.GetString("decidedByName"),
+		"decidedAt":     decidedAt,
+		"recordId":      ch.GetString("record"),
+		"created":       ch.GetString("created"),
+	}
+}
+
 // SerializeTransaction converts a PocketBase transaction record to API JSON DTO.
-func SerializeTransaction(r *core.Record, itemName string) map[string]any {
+func SerializeTransaction(r *core.Record, targetName string) map[string]any {
 	return map[string]any{
 		"id":                    r.Id,
 		"projectId":             r.GetString("project"),
 		"itemId":                r.GetString("item"),
-		"itemName":              itemName,
+		"contractId":            r.GetString("contract"),
+		"itemName":              targetName,
 		"createdBy":             r.GetString("createdBy"),
 		"authorName":            r.GetString("authorName"),
 		"category":              r.GetString("category"),
@@ -549,6 +873,8 @@ func stageZh(s string) string {
 		return "全款"
 	case "deposit":
 		return "定金"
+	case "milestone":
+		return "合同分期"
 	case "balance":
 		return "尾款"
 	case "install":

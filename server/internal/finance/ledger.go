@@ -17,16 +17,27 @@ type ItemBudgetInput struct {
 	ConfirmedTotalCents *int64 // nil = 未定价
 }
 
+// ContractBudgetInput captures a single renovation/demolition contract and its approved change deltas.
+type ContractBudgetInput struct {
+	ID                           string
+	Title                        string
+	Status                       string // active, completed, cancelled
+	BaseAmountCents              int64
+	SoftFurnishingAllowanceCents int64
+	ApprovedChangeDeltaCents     int64
+}
+
 // TxInput captures a single ledger transaction in integer cents.
 type TxInput struct {
 	ID          string
-	ItemID      string // empty for unlinked / category-less project expense
+	ItemID      string // empty if not linked to an item
+	ContractID  string // empty if not linked to a contract
 	TxType      string // expense, refund
 	Status      string // settled, pending_refund
 	AmountCents int64
 }
 
-// RowBudgetSummary represents per-item budget calculation in integer cents.
+// RowBudgetSummary represents per-item or per-contract budget calculation in integer cents.
 type RowBudgetSummary struct {
 	ItemID                string `json:"itemId"`
 	NetPaidCents          int64  `json:"netPaidCents"`
@@ -48,24 +59,25 @@ type ProjectBudgetSummary struct {
 	EstimateIncompleteCount  int                         `json:"estimateIncompleteCount"`
 	EstimateIncomplete       bool                        `json:"estimateIncomplete"`
 	Rows                     map[string]RowBudgetSummary `json:"rows"`
+	ContractRows             map[string]RowBudgetSummary `json:"contractRows"`
 }
 
-// ComputeProjectBudget computes all 6 canonical formulas in integer cents with zero floating point.
+// ComputeProjectBudget computes all 6 canonical formulas across self-buy items AND contracts in integer cents.
 //
 // Formulas (docs/03-money.md):
 //   - 已付净额 = 有效支出之和 - 已到账退款之和（待退仅提示）
 //   - 可用余额 = 预算上限 - 已付净额
-//   - 每行预计总额：已确认最终含税成交总额优先；未定价自购取行预算；
-//     仅预留/赠送/利旧/套餐或定制已含且无单独成交价默认 0；取消无剩余义务归 0；暂缓若显式移出计划归 0；
-//     自购进行中若无成交价且无行预算，则标为「估算不完整」。
+//   - 每行预计总额：自购优先取成交总额，其次行预算；合同取基础价 + 已批准变更增减额（软装额度内不重复计费）
 //   - 每行尚需预留 = max(0, 预计总额 - 该行已付净额)
 //   - 预计最终支出 = 已付净额 + 全部尚需预留
 //   - 预计结余 = 预算上限 - 预计最终支出（负数表示超支，不截成零）
-func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []TxInput) ProjectBudgetSummary {
+func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []TxInput, contracts ...ContractBudgetInput) ProjectBudgetSummary {
 	var totalNetPaid int64
 	var totalPendingRefund int64
 	paidByItem := make(map[string]int64, len(items))
 	pendingRefundByItem := make(map[string]int64, len(items))
+	paidByContract := make(map[string]int64, len(contracts))
+	pendingRefundByContract := make(map[string]int64, len(contracts))
 
 	for _, tx := range txs {
 		switch tx.TxType {
@@ -75,6 +87,9 @@ func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []
 				if tx.ItemID != "" {
 					paidByItem[tx.ItemID] += tx.AmountCents
 				}
+				if tx.ContractID != "" {
+					paidByContract[tx.ContractID] += tx.AmountCents
+				}
 			}
 		case "refund":
 			if tx.Status == "settled" {
@@ -82,10 +97,16 @@ func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []
 				if tx.ItemID != "" {
 					paidByItem[tx.ItemID] -= tx.AmountCents
 				}
+				if tx.ContractID != "" {
+					paidByContract[tx.ContractID] -= tx.AmountCents
+				}
 			} else if tx.Status == "pending_refund" {
 				totalPendingRefund += tx.AmountCents
 				if tx.ItemID != "" {
 					pendingRefundByItem[tx.ItemID] += tx.AmountCents
+				}
+				if tx.ContractID != "" {
+					pendingRefundByContract[tx.ContractID] += tx.AmountCents
 				}
 			}
 		}
@@ -122,6 +143,36 @@ func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []
 		}
 	}
 
+	// 合同核算行：基础价 + 已批准变更单增减额（每笔变更仅计入一次，软装额度已含在基础价中不重复计费）
+	contractRows := make(map[string]RowBudgetSummary, len(contracts))
+	for _, c := range contracts {
+		cPaid := paidByContract[c.ID]
+		cPendingRefund := pendingRefundByContract[c.ID]
+
+		var expected int64
+		if c.Status != "cancelled" {
+			expected = c.BaseAmountCents + c.ApprovedChangeDeltaCents
+			if expected < 0 {
+				expected = 0
+			}
+		}
+		var remaining int64
+		if diff := expected - cPaid; diff > 0 {
+			remaining = diff
+		}
+		totalRemainingReserve += remaining
+
+		expCopy := expected
+		contractRows[c.ID] = RowBudgetSummary{
+			ItemID:                c.ID,
+			NetPaidCents:          cPaid,
+			PendingRefundCents:    cPendingRefund,
+			ExpectedTotalCents:    &expCopy,
+			RemainingReserveCents: remaining,
+			EstimateIncomplete:    false,
+		}
+	}
+
 	projectedFinal := totalNetPaid + totalRemainingReserve
 
 	var availableBalance *int64
@@ -144,25 +195,22 @@ func ComputeProjectBudget(budgetCapCents *int64, items []ItemBudgetInput, txs []
 		EstimateIncompleteCount:  incompleteCount,
 		EstimateIncomplete:       incompleteCount > 0,
 		Rows:                     rows,
+		ContractRows:             contractRows,
 	}
 }
 
 func resolveRowExpected(item ItemBudgetInput) (*int64, bool) {
 	zero := int64(0)
 
-	// 取消且无剩余义务时预留归零（已实际支付且未退回的金额仍在账上）
 	if item.PlanStatus == "cancelled" {
 		return &zero, false
 	}
-	// 仅预留默认无新增支出
 	if item.PlanStatus == "reserved" {
 		return &zero, false
 	}
-	// 暂缓项默认保留预算，显式移出当前计划时归零
 	if item.PlanStatus == "paused" && item.ExcludeFromPlan {
 		return &zero, false
 	}
-	// 赠送、利旧、套餐/定制已含默认无新增支出（除非显式填写了额外自付成交额）
 	switch item.Source {
 	case "gift", "existing":
 		return &zero, false
@@ -174,7 +222,6 @@ func resolveRowExpected(item ItemBudgetInput) (*int64, bool) {
 		return &zero, false
 	}
 
-	// 自购（含未填来源的默认自购）：已确认最终含税成交总额优先，其次取行预算
 	if item.ConfirmedTotalCents != nil {
 		v := *item.ConfirmedTotalCents
 		return &v, false
@@ -184,7 +231,6 @@ func resolveRowExpected(item ItemBudgetInput) (*int64, bool) {
 		return &v, false
 	}
 
-	// 未知预算且无报价 -> 估算不完整，不按 0 制造虚假节省
 	return nil, true
 }
 

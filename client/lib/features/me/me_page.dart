@@ -1,6 +1,6 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
@@ -10,60 +10,20 @@ import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/join_invite_dialog.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
+import 'package:renojot/features/site/site_controller.dart';
 
 class MePage extends ConsumerWidget {
   const MePage({super.key});
 
-  Future<void> _createInvitation(BuildContext context, WidgetRef ref) async {
-    try {
-      final inv = await ref
-          .read(projectControllerProvider.notifier)
-          .createInvitation();
-      final code = inv.code ?? '';
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('已生成邀请码（家庭管理员）'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('请将此邀请码发给家人。单次有效，24 小时后自动过期，可随时撤销：'),
-                const SizedBox(height: 12),
-                SelectableText(
-                  code,
-                  style: Theme.of(ctx).textTheme.headlineSmall,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('关闭'),
-            ),
-            FilledButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: code));
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx)
-                      .showSnackBar(const SnackBar(content: Text('邀请码已复制')));
-                }
-              },
-              icon: const Icon(Icons.copy),
-              label: const Text('复制'),
-            ),
-          ],
-        ),
-      );
-    } on AppError catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    }
+  Future<void> _openCreateInvitationDialog(
+    BuildContext context,
+    WidgetRef ref,
+    ProjectSummary activeProject,
+  ) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _CreateInvitationDialog(isOwner: activeProject.isOwner),
+    );
   }
 
   Future<void> _confirmRemoveMember(
@@ -105,12 +65,22 @@ class MePage extends ConsumerWidget {
     }
   }
 
+  bool _canRemove(ProjectSummary activeProject, ProjectMember member) {
+    if (member.isOwner || member.isSelf) return false;
+    if (activeProject.isOwner) return true;
+    if (activeProject.isFamilyMember) {
+      return !member.isFamilyMember;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
     final projState = ref.watch(projectControllerProvider);
     final themeMode = ref.watch(themeModeProvider);
     final activeProject = projState.activeProject;
+    final isFamily = activeProject?.isFamilyMember ?? false;
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
 
@@ -195,11 +165,15 @@ class MePage extends ConsumerWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text('项目成员（${activeProject.name}）', style: tt.titleMedium),
-                    if (activeProject.isOwner)
+                    if (activeProject.canManageExternalMembers)
                       FilledButton.tonalIcon(
-                        onPressed: () => _createInvitation(context, ref),
+                        onPressed: () => _openCreateInvitationDialog(
+                          context,
+                          ref,
+                          activeProject,
+                        ),
                         icon: const Icon(Icons.person_add_outlined),
-                        label: const Text('生成邀请码'),
+                        label: const Text('邀请成员'),
                       ),
                   ],
                 ),
@@ -212,11 +186,15 @@ class MePage extends ConsumerWidget {
                           leading: Icon(
                             m.isOwner
                                 ? Icons.verified_user_outlined
-                                : Icons.group_outlined,
+                                : (m.isFamilyMember
+                                      ? Icons.group_outlined
+                                      : (m.isCollaborator
+                                            ? Icons.engineering_outlined
+                                            : Icons.visibility_outlined)),
                           ),
                           title: Text(m.isSelf ? '${m.name}（我）' : m.name),
                           subtitle: Text(m.roleLabel),
-                          trailing: activeProject.isOwner && !m.isOwner
+                          trailing: _canRemove(activeProject, m)
                               ? TextButton(
                                   onPressed: () =>
                                       _confirmRemoveMember(context, ref, m),
@@ -232,9 +210,9 @@ class MePage extends ConsumerWidget {
                 ),
               ],
 
-              // 仅所有者可见邀请历史与撤销入口
+              // 家庭成员可见邀请历史与撤销入口
               if (activeProject != null &&
-                  activeProject.isOwner &&
+                  activeProject.canManageExternalMembers &&
                   projState.invitations.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 Text('最近邀请记录', style: tt.titleMedium),
@@ -251,7 +229,10 @@ class MePage extends ConsumerWidget {
                           subtitle: Text(
                             '状态：${inv.statusLabel} · 截止 ${formatLocalDateTime(inv.expiresAt)}',
                           ),
-                          trailing: inv.isActive
+                          trailing:
+                              inv.isActive &&
+                                  (activeProject.isOwner ||
+                                      inv.role != 'family_admin')
                               ? TextButton(
                                   onPressed: () async {
                                     try {
@@ -332,44 +313,71 @@ class MePage extends ConsumerWidget {
                 Card.outlined(
                   child: Column(
                     children: [
+                      if (isFamily) ...[
+                        ListTile(
+                          leading: const Icon(Icons.table_chart_outlined),
+                          title: const Text('导出采购清单（CSV）'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            try {
+                              final csv = await ref
+                                  .read(itemControllerProvider.notifier)
+                                  .exportCsv();
+                              await Clipboard.setData(ClipboardData(text: csv));
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('已复制采购清单 CSV')),
+                                );
+                              }
+                            } on AppError catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.message)),
+                                );
+                              }
+                            }
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.receipt_long_outlined),
+                          title: const Text('导出账本流水（CSV）'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            try {
+                              final csv = await ref
+                                  .read(financeControllerProvider.notifier)
+                                  .exportCsv();
+                              await Clipboard.setData(ClipboardData(text: csv));
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('已复制账本流水 CSV')),
+                                );
+                              }
+                            } on AppError catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.message)),
+                                );
+                              }
+                            }
+                          },
+                        ),
+                        const Divider(height: 1),
+                      ],
                       ListTile(
-                        leading: const Icon(Icons.table_chart_outlined),
-                        title: const Text('导出采购清单（CSV）'),
+                        leading: const Icon(Icons.fact_check_outlined),
+                        title: const Text('导出阶段施工报告（CSV）'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () async {
                           try {
                             final csv = await ref
-                                .read(itemControllerProvider.notifier)
-                                .exportCsv();
+                                .read(siteControllerProvider.notifier)
+                                .exportStageReportCsv();
                             await Clipboard.setData(ClipboardData(text: csv));
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('已复制采购清单 CSV')),
-                              );
-                            }
-                          } on AppError catch (e) {
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(e.message)),
-                              );
-                            }
-                          }
-                        },
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.receipt_long_outlined),
-                        title: const Text('导出账本流水（CSV）'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () async {
-                          try {
-                            final csv = await ref
-                                .read(financeControllerProvider.notifier)
-                                .exportCsv();
-                            await Clipboard.setData(ClipboardData(text: csv));
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('已复制账本流水 CSV')),
+                                const SnackBar(content: Text('已复制阶段施工报告 CSV')),
                               );
                             }
                           } on AppError catch (e) {
@@ -389,6 +397,147 @@ class MePage extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _CreateInvitationDialog extends ConsumerStatefulWidget {
+  const _CreateInvitationDialog({required this.isOwner});
+  final bool isOwner;
+
+  @override
+  ConsumerState<_CreateInvitationDialog> createState() =>
+      _CreateInvitationDialogState();
+}
+
+class _CreateInvitationDialogState
+    extends ConsumerState<_CreateInvitationDialog> {
+  late String _role;
+  bool _loading = false;
+  String? _generatedCode;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _role = widget.isOwner ? 'family_admin' : 'collaborator';
+  }
+
+  Future<void> _generate() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final inv = await ref
+          .read(projectControllerProvider.notifier)
+          .createInvitation(role: _role);
+      if (mounted) {
+        setState(() => _generatedCode = inv.code ?? '');
+      }
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+
+    if (_generatedCode != null) {
+      return AlertDialog(
+        title: Text('已生成邀请码（${roleDisplayName(_role)}）'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('单次有效，24 小时后自动过期，可随时撤销：'),
+              const SizedBox(height: 12),
+              SelectableText(_generatedCode!, style: tt.headlineSmall),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: _generatedCode!));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(const SnackBar(content: Text('邀请码已复制')));
+              }
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('复制'),
+          ),
+        ],
+      );
+    }
+
+    return AlertDialog(
+      title: const Text('邀请成员加入项目'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: _role,
+                decoration: const InputDecoration(
+                  labelText: '成员角色',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  if (widget.isOwner)
+                    const DropdownMenuItem(
+                      value: 'family_admin',
+                      child: Text('家庭管理员（可管预算、采购、验收与外部成员）'),
+                    ),
+                  const DropdownMenuItem(
+                    value: 'collaborator',
+                    child: Text('外部协作者（工长/设计师，仅见共享施工与整改，不见家庭价格）'),
+                  ),
+                  const DropdownMenuItem(
+                    value: 'guest',
+                    child: Text('访客（仅只读查看共享进度与记录）'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _role = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '预算、账本、合同和家庭私密记录默认仅对家庭成员可见，邀请外部协作者或访客不会泄露任何价格信息。',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!, style: tt.bodySmall?.copyWith(color: cs.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _loading ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _loading ? null : _generate,
+          child: Text(_loading ? '生成中...' : '生成邀请码'),
+        ),
+      ],
     );
   }
 }

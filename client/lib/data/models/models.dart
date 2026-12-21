@@ -54,6 +54,11 @@ class ProjectSummary {
   final String updated;
 
   bool get isOwner => role == 'owner';
+  bool get isFamilyMember => role == 'owner' || role == 'family_admin';
+  bool get isCollaborator => role == 'collaborator';
+  bool get isGuest => role == 'guest';
+  bool get canWriteRecords => !isGuest;
+  bool get canManageExternalMembers => isFamilyMember;
 
   String get roleLabel => roleDisplayName(role);
 
@@ -94,6 +99,11 @@ class ProjectMember {
   final String joinedAt;
 
   bool get isOwner => role == 'owner';
+  bool get isFamilyMember => role == 'owner' || role == 'family_admin';
+  bool get isCollaborator => role == 'collaborator';
+  bool get isGuest => role == 'guest';
+  bool get canWriteRecords => !isGuest;
+  bool get canManageExternalMembers => isFamilyMember;
   String get roleLabel => roleDisplayName(role);
 
   factory ProjectMember.fromJson(Map<String, dynamic> json) {
@@ -250,6 +260,7 @@ class SiteRecord {
     required this.authorName,
     required this.content,
     required this.roomName,
+    this.wallLabel = '',
     required this.stageName,
     required this.visibility,
     required this.revision,
@@ -265,6 +276,7 @@ class SiteRecord {
   final String authorName;
   final String content;
   final String roomName;
+  final String wallLabel;
   final String stageName;
   final String visibility;
   final int revision;
@@ -292,6 +304,7 @@ class SiteRecord {
       authorName: (json['authorName'] ?? '未知成员').toString(),
       content: (json['content'] ?? '').toString(),
       roomName: (json['roomName'] ?? '').toString(),
+      wallLabel: (json['wallLabel'] ?? '').toString(),
       stageName: (json['stageName'] ?? '').toString(),
       visibility: (json['visibility'] ?? 'family').toString(),
       revision: (json['revision'] is num)
@@ -337,7 +350,9 @@ class PendingRecordDraft {
     required this.projectId,
     required this.content,
     required this.roomName,
+    this.wallLabel = '',
     required this.stageName,
+    this.visibility = 'family',
     required this.files,
     required this.createdAt,
     required this.errorMessage,
@@ -348,7 +363,9 @@ class PendingRecordDraft {
   final String projectId;
   final String content;
   final String roomName;
+  final String wallLabel;
   final String stageName;
+  final String visibility;
   final List<PickedAttachment> files;
   final DateTime createdAt;
   final String errorMessage;
@@ -360,7 +377,9 @@ class PendingRecordDraft {
       projectId: projectId,
       content: content,
       roomName: roomName,
+      wallLabel: wallLabel,
       stageName: stageName,
+      visibility: visibility,
       files: files,
       createdAt: createdAt,
       errorMessage: errorMessage ?? this.errorMessage,
@@ -374,34 +393,43 @@ class ComposeDraft {
   const ComposeDraft({
     this.content = '',
     this.roomName = '',
+    this.wallLabel = '',
     this.stageName = '',
+    this.visibility = 'family',
     this.files = const [],
     this.clientOpId,
   });
 
   final String content;
   final String roomName;
+  final String wallLabel;
   final String stageName;
+  final String visibility;
   final List<PickedAttachment> files;
   final String? clientOpId;
 
   bool get isEmpty =>
       content.trim().isEmpty &&
       roomName.trim().isEmpty &&
+      wallLabel.trim().isEmpty &&
       stageName.trim().isEmpty &&
       files.isEmpty;
 
   ComposeDraft copyWith({
     String? content,
     String? roomName,
+    String? wallLabel,
     String? stageName,
+    String? visibility,
     List<PickedAttachment>? files,
     String? clientOpId,
   }) {
     return ComposeDraft(
       content: content ?? this.content,
       roomName: roomName ?? this.roomName,
+      wallLabel: wallLabel ?? this.wallLabel,
       stageName: stageName ?? this.stageName,
+      visibility: visibility ?? this.visibility,
       files: files ?? this.files,
       clientOpId: clientOpId ?? this.clientOpId,
     );

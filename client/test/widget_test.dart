@@ -5,6 +5,7 @@ import 'package:renojot/app.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/core/format/money_format.dart';
 import 'package:renojot/data/models/m2_models.dart';
+import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
@@ -12,6 +13,7 @@ import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
 import 'package:renojot/features/records/record_controller.dart';
+import 'package:renojot/features/site/site_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAuthController extends AuthController {
@@ -54,6 +56,14 @@ class _FakeFinanceController extends FinanceController {
   FinanceState build() => _initial;
 }
 
+class _FakeSiteController extends SiteController {
+  _FakeSiteController(this._initial);
+  final SiteState _initial;
+
+  @override
+  SiteState build() => _initial;
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -85,6 +95,7 @@ void main() {
       'authorName': '家人乙',
       'content': '餐岛 4500',
       'roomName': '餐厅',
+      'wallLabel': '北墙',
       'stageName': '定制',
       'visibility': 'family',
       'revision': 2,
@@ -106,11 +117,14 @@ void main() {
       ],
     });
     expect(rec.content, '餐岛 4500');
+    expect(rec.wallLabel, '北墙');
     expect(rec.revision, 2);
     expect(rec.attachments.length, 1);
     expect(rec.attachments.first.isImage, isTrue);
     expect(roleDisplayName('owner'), '所有者');
     expect(roleDisplayName('family_admin'), '家庭管理员');
+    expect(roleDisplayName('collaborator'), '外部协作者');
+    expect(roleDisplayName('guest'), '访客');
   });
 
   testWidgets('登录页在窄屏 360px 与 2.0x 大字号下不发生溢出且无技术术语', (tester) async {
@@ -139,9 +153,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('M2 主界面在 360px 窄屏展示 5 个真实入口（首页/物品/记录/账本/我的）且无技术术语', (
-    tester,
-  ) async {
+  testWidgets('M3 家庭成员在 360px 窄屏展示 5 入口、优先 4 条待办且无技术术语', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -159,10 +171,16 @@ void main() {
     expect(find.textContaining('实时同步'), findsNothing);
     expect(find.textContaining('SSE'), findsNothing);
     expect(find.text('¥42,958.00'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('当前优先待办'), findsOneWidget);
+    expect(find.text('水电前确认洗烘尺寸'), findsOneWidget);
+    expect(find.text('第5条不应占满首页'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('M2 宽屏 1280px 深色模式下使用 NavigationRail，物品与账本页正常渲染', (tester) async {
+  testWidgets('M3 宽屏 1280px 深色模式下物品、合同变更单与施工验收正常渲染', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConfig.prefThemeModeKey, 'dark');
     tester.view.physicalSize = const Size(1280, 800);
@@ -183,7 +201,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已付净额'), findsOneWidget);
     expect(find.text('预计结余'), findsOneWidget);
-    expect(find.text('¥299.00'), findsOneWidget);
+    expect(find.text('整装施工合同'), findsOneWidget);
+    expect(find.text('全屋水电升级大管径'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('外部协作者（工长）隐藏物品与账本入口及预算信息，仅保留共享施工记录能力', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      role: 'collaborator',
+    );
+
+    expect(find.text('首页'), findsOneWidget);
+    expect(find.text('记录'), findsOneWidget);
+    expect(find.text('我的'), findsOneWidget);
+    expect(find.text('物品'), findsNothing);
+    expect(find.text('账本'), findsNothing);
+    expect(find.text('可用余额'), findsNothing);
+    expect(find.text('记一笔'), findsNothing);
+    expect(find.text('加物品'), findsNothing);
+    expect(find.text('随手拍'), findsOneWidget);
+    expect(find.text('施工与验收'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('访客隐藏物品、账本与全部写入入口（包括随手拍）', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      role: 'guest',
+    );
+
+    expect(find.text('物品'), findsNothing);
+    expect(find.text('账本'), findsNothing);
+    expect(find.text('随手拍'), findsNothing);
+    expect(find.text('记一笔'), findsNothing);
+    expect(find.text('加物品'), findsNothing);
+    expect(find.text('施工与验收'), findsOneWidget);
+
+    await tester.tap(find.text('记录'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -245,6 +318,9 @@ void main() {
           financeControllerProvider.overrideWith(
             () => _FakeFinanceController(const FinanceState(projectId: 'p1')),
           ),
+          siteControllerProvider.overrideWith(
+            () => _FakeSiteController(const SiteState(projectId: 'p1')),
+          ),
         ],
         child: const RenoJotApp(),
       ),
@@ -266,16 +342,17 @@ Future<void> _pumpSignedInApp(
   WidgetTester tester,
   SharedPreferences prefs,
   Size size,
-  double textScale,
-) async {
+  double textScale, {
+  String role = 'owner',
+}) async {
   const user = UserProfile(id: 'u1', email: 'jia@example.test', name: '家人甲');
-  const project = ProjectSummary(
+  final project = ProjectSummary(
     id: 'p1',
     name: '幸福里 1202',
     currency: 'CNY',
     timezone: 'Asia/Shanghai',
     status: 'active',
-    role: 'owner',
+    role: role,
     membershipId: 'm1',
     created: '2026-12-21T08:00:00Z',
     updated: '2026-12-21T08:00:00Z',
@@ -285,10 +362,11 @@ Future<void> _pumpSignedInApp(
     projectId: 'p1',
     createdBy: 'u2',
     authorName: '家人乙',
-    content: '餐岛 4500',
-    roomName: '餐厅',
-    stageName: '',
-    visibility: 'family',
+    content: '主卧北墙封槽前冷热水管实拍',
+    roomName: '主卧',
+    wallLabel: '北墙',
+    stageName: '水电',
+    visibility: 'shared',
     revision: 1,
     clientOpId: 'op-1',
     created: '2026-12-21T09:00:00Z',
@@ -322,6 +400,38 @@ Future<void> _pumpSignedInApp(
       estimateIncomplete: false,
     ),
   );
+  const sampleContract = ProjectContract(
+    id: 'ct1',
+    title: '整装施工合同',
+    vendorName: '示例装饰公司',
+    category: '装修合同',
+    baseAmountCents: 15600000,
+    softFurnishingAllowanceCents: 3500000,
+    status: 'active',
+    notes: '',
+    rowBudget: RowBudgetSummary(
+      itemId: 'ct1',
+      netPaidCents: 5000000,
+      pendingRefundCents: 0,
+      expectedTotalCents: 16300000,
+      remainingReserveCents: 11300000,
+      estimateIncomplete: false,
+    ),
+    changes: [
+      ContractChangeOrder(
+        id: 'ch1',
+        contractId: 'ct1',
+        title: '全屋水电升级大管径',
+        originalPlan: '常规 4 分管',
+        proposedPlan: '升级 6 分热水管',
+        reason: '提升大流量花洒水压',
+        deltaCents: 700000,
+        status: 'approved',
+        decidedByName: '家人甲',
+        decidedAt: '2026-12-21T09:30:00Z',
+      ),
+    ],
+  );
   const budget = ProjectBudgetSummary(
     budgetCapCents: 4345800,
     netPaidCents: 50000,
@@ -330,6 +440,73 @@ Future<void> _pumpSignedInApp(
     projectedFinalSpendCents: 4315900,
     projectedBalanceCents: 29900,
   );
+  const sampleTasks = [
+    SiteTask(
+      id: 't1',
+      title: '水电前确认洗烘尺寸',
+      stageName: '水电',
+      dueDate: '2026-12-25',
+      priority: 1,
+      status: 'open',
+      visibility: 'shared',
+      assigneeId: '',
+      assigneeName: '',
+      relatedItemId: 'it1',
+      notes: '',
+    ),
+    SiteTask(
+      id: 't2',
+      title: '核对厨房台面高度',
+      stageName: '水电',
+      dueDate: '',
+      priority: 2,
+      status: 'open',
+      visibility: 'shared',
+      assigneeId: '',
+      assigneeName: '',
+      relatedItemId: '',
+      notes: '',
+    ),
+    SiteTask(
+      id: 't3',
+      title: '预约48小时闭水验收',
+      stageName: '防水',
+      dueDate: '',
+      priority: 2,
+      status: 'open',
+      visibility: 'shared',
+      assigneeId: '',
+      assigneeName: '',
+      relatedItemId: '',
+      notes: '',
+    ),
+    SiteTask(
+      id: 't4',
+      title: '复核卫生间坡度',
+      stageName: '泥瓦',
+      dueDate: '',
+      priority: 2,
+      status: 'open',
+      visibility: 'shared',
+      assigneeId: '',
+      assigneeName: '',
+      relatedItemId: '',
+      notes: '',
+    ),
+    SiteTask(
+      id: 't5',
+      title: '第5条不应占满首页',
+      stageName: '油漆',
+      dueDate: '',
+      priority: 3,
+      status: 'open',
+      visibility: 'shared',
+      assigneeId: '',
+      assigneeName: '',
+      relatedItemId: '',
+      notes: '',
+    ),
+  ];
 
   await tester.pumpWidget(
     ProviderScope(
@@ -346,7 +523,7 @@ Future<void> _pumpSignedInApp(
         ),
         projectControllerProvider.overrideWith(
           () => _FakeProjectController(
-            const ProjectState(
+            ProjectState(
               projects: [project],
               activeProjectId: 'p1',
               members: [
@@ -355,7 +532,7 @@ Future<void> _pumpSignedInApp(
                   projectId: 'p1',
                   userId: 'u1',
                   name: '家人甲',
-                  role: 'owner',
+                  role: role,
                   status: 'active',
                   isSelf: true,
                   joinedAt: '2026-12-21T08:00:00Z',
@@ -381,7 +558,20 @@ Future<void> _pumpSignedInApp(
         ),
         financeControllerProvider.overrideWith(
           () => _FakeFinanceController(
-            const FinanceState(projectId: 'p1', budget: budget),
+            const FinanceState(
+              projectId: 'p1',
+              budget: budget,
+              contracts: [sampleContract],
+            ),
+          ),
+        ),
+        siteControllerProvider.overrideWith(
+          () => _FakeSiteController(
+            const SiteState(
+              projectId: 'p1',
+              tasks: sampleTasks,
+              unresolvedIssueCount: 1,
+            ),
           ),
         ),
       ],

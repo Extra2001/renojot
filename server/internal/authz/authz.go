@@ -75,6 +75,43 @@ func (m *Membership) IsOwner() bool {
 	return m != nil && m.Role == RoleOwner
 }
 
+// IsCollaborator returns true if the member is an external collaborator (e.g. foreman).
+func (m *Membership) IsCollaborator() bool {
+	return m != nil && m.Role == RoleCollaborator
+}
+
+// IsGuest returns true if the member is a read-only guest.
+func (m *Membership) IsGuest() bool {
+	return m != nil && m.Role == RoleGuest
+}
+
+// CanWriteSharedRecords returns true for owner, family_admin, and collaborator.
+func (m *Membership) CanWriteSharedRecords() bool {
+	return m != nil && (m.Role == RoleOwner || m.Role == RoleFamilyAdmin || m.Role == RoleCollaborator)
+}
+
+// RequireFamilyMember verifies the authenticated user is an owner or family_admin of projectID.
+// Collaborators and guests receive a generic 403/404 and can NEVER read family notes, items,
+// quotes, contracts, changes, or transactions.
+func RequireFamilyMember(e *core.RequestEvent, projectID string) (*Membership, error) {
+	m, err := RequireProjectMember(e, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if !m.IsFamilyMember() {
+		return nil, e.ForbiddenError("无权访问家庭私密数据", nil)
+	}
+	return m, nil
+}
+
+// FamilyUserFieldValue returns userID if role is a family role (owner/family_admin), else "".
+func FamilyUserFieldValue(role, userID string) string {
+	if role == RoleOwner || role == RoleFamilyAdmin {
+		return userID
+	}
+	return ""
+}
+
 // RequireProjectMember verifies the request has an authenticated non-superuser user
 // who is an active member of projectID. Non-members receive a generic 404 to prevent
 // leaking project existence.

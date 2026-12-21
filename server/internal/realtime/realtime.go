@@ -55,8 +55,31 @@ func RegisterHooks(app core.App) {
 			return nil
 		}
 
-		if !authz.IsActiveMember(e.App, projectID, authRec.Id) {
+		membership, err := authz.GetActiveMembership(e.App, projectID, authRec.Id)
+		if err != nil || membership == nil {
 			return nil
+		}
+
+		// 家庭私密业务集合：外部协作者与访客严禁收到任何事件
+		if !membership.IsFamilyMember() {
+			switch colName {
+			case "items", "candidates", "quotes", "handoffs", "record_links", "transactions", "contracts", "changes":
+				return nil
+			case "records", "stages", "tasks", "inspections", "issues":
+				vis, _ := payload.Record["visibility"].(string)
+				if vis != "shared" {
+					return nil
+				}
+			case "attachments":
+				recRef, _ := payload.Record["record"].(string)
+				if recRef == "" {
+					return nil
+				}
+				parentRec, rErr := e.App.FindRecordById("records", recRef)
+				if rErr != nil || parentRec.GetString("visibility") != "shared" {
+					return nil
+				}
+			}
 		}
 
 		// 孤立附件仅上传者本人可见
@@ -71,8 +94,8 @@ func RegisterHooks(app core.App) {
 		return e.Next()
 	})
 
-	// 2. 受保护附件下载（含原图与缩略图）前再次校验实时项目成员资格。
-	// 即便被移除成员持有移除前换取的短时 file token，也会立即失效。
+	// 2. 受保护附件下载（含原图与缩略图）前再次校验实时项目成员资格与可见范围。
+	// 即便被移除成员持有移除前换取的短时 file token，或工长拿到私密记录附件链接，均立即拒绝。
 	app.OnFileDownloadRequest("attachments").BindFunc(func(e *core.FileDownloadRequestEvent) error {
 		authRec := e.Auth
 		if authRec == nil {
@@ -94,12 +117,23 @@ func RegisterHooks(app core.App) {
 		}
 
 		projectID := e.Record.GetString("project")
-		if !authz.IsActiveMember(e.App, projectID, authRec.Id) {
+		membership, err := authz.GetActiveMembership(e.App, projectID, authRec.Id)
+		if err != nil || membership == nil {
 			return e.NotFoundError("文件不存在或无权访问", nil)
 		}
 
-		if e.Record.GetString("record") == "" && e.Record.GetString("createdBy") != authRec.Id {
+		recRef := e.Record.GetString("record")
+		if recRef == "" && e.Record.GetString("createdBy") != authRec.Id {
 			return e.NotFoundError("文件不存在或无权访问", nil)
+		}
+		if !membership.IsFamilyMember() {
+			if recRef == "" {
+				return e.NotFoundError("文件不存在或无权访问", nil)
+			}
+			parentRec, rErr := e.App.FindRecordById("records", recRef)
+			if rErr != nil || parentRec.GetString("visibility") != "shared" {
+				return e.NotFoundError("文件不存在或无权访问", nil)
+			}
 		}
 
 		return e.Next()
@@ -140,7 +174,7 @@ func extractProjectID(collectionName string, rec map[string]any) string {
 	case "projects":
 		id, _ := rec["id"].(string)
 		return id
-	case "project_members", "records", "attachments", "items", "candidates", "quotes", "handoffs", "record_links", "transactions":
+	case "project_members", "records", "attachments", "items", "candidates", "quotes", "handoffs", "record_links", "transactions", "contracts", "changes", "stages", "tasks", "inspections", "issues":
 		pid, _ := rec["project"].(string)
 		return pid
 	default:

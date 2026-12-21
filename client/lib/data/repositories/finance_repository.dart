@@ -1,5 +1,6 @@
 import 'package:http/http.dart' as http;
 import 'package:renojot/data/models/m2_models.dart';
+import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/data/pocketbase/pb_client_factory.dart';
 
 class FinanceRepository {
@@ -53,6 +54,7 @@ class FinanceRepository {
   Future<LedgerTransaction> createTransaction({
     required String projectId,
     String itemId = '',
+    String contractId = '',
     String category = '',
     String txType = 'expense',
     String paymentStage = 'full',
@@ -70,6 +72,7 @@ class FinanceRepository {
         method: 'POST',
         body: {
           if (itemId.isNotEmpty) 'itemId': itemId,
+          if (contractId.isNotEmpty) 'contractId': contractId,
           if (category.trim().isNotEmpty) 'category': category.trim(),
           'txType': txType,
           'paymentStage': paymentStage,
@@ -99,6 +102,93 @@ class FinanceRepository {
         method: 'PATCH',
       );
       return LedgerTransaction.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<List<ProjectContract>> listContracts(String projectId) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts',
+        method: 'GET',
+      );
+      final list = _asMap(raw)['items'] as List? ?? const [];
+      return list
+          .map((e) => ProjectContract.fromJson(_asMap(e)))
+          .toList(growable: false);
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<ProjectContract> createContract({
+    required String projectId,
+    required String title,
+    String vendorName = '',
+    String category = '装修合同',
+    required int baseAmountCents,
+    int softFurnishingAllowanceCents = 0,
+    String notes = '',
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts',
+        method: 'POST',
+        body: {
+          'title': title.trim(),
+          'vendorName': vendorName.trim(),
+          'category': category.trim(),
+          'baseAmountCents': baseAmountCents,
+          'softFurnishingAllowanceCents': softFurnishingAllowanceCents,
+          'notes': notes.trim(),
+        },
+      );
+      return ProjectContract.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<ContractChangeOrder> createChange({
+    required String projectId,
+    required String contractId,
+    required String title,
+    String originalPlan = '',
+    String proposedPlan = '',
+    String reason = '',
+    required int deltaCents,
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId/changes',
+        method: 'POST',
+        body: {
+          'title': title.trim(),
+          'originalPlan': originalPlan.trim(),
+          'proposedPlan': proposedPlan.trim(),
+          'reason': reason.trim(),
+          'deltaCents': deltaCents,
+        },
+      );
+      return ContractChangeOrder.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> decideChange({
+    required String projectId,
+    required String contractId,
+    required String changeId,
+    required String decision,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId/changes/$changeId/decide',
+        method: 'POST',
+        body: {'decision': decision},
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }

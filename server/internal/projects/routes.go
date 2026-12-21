@@ -137,6 +137,7 @@ func handleCreateProject(e *core.RequestEvent) error {
 		member.Set("user", e.Auth.Id)
 		member.Set("role", authz.RoleOwner)
 		member.Set("status", authz.StatusActive)
+		member.Set("familyUser", authz.FamilyUserFieldValue(authz.RoleOwner, e.Auth.Id))
 		if err := txApp.Save(member); err != nil {
 			return err
 		}
@@ -233,7 +234,8 @@ func handleRemoveMember(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	memberID := e.Request.PathValue("memberId")
 
-	if _, err := authz.RequireProjectOwner(e, projectID); err != nil {
+	actor, err := authz.RequireFamilyMember(e, projectID)
+	if err != nil {
 		return err
 	}
 
@@ -241,8 +243,13 @@ func handleRemoveMember(e *core.RequestEvent) error {
 	if err != nil || target.GetString("project") != projectID {
 		return e.NotFoundError("成员不存在", nil)
 	}
-	if target.GetString("role") == authz.RoleOwner {
+	targetRole := target.GetString("role")
+	if targetRole == authz.RoleOwner {
 		return authz.WriteError(e, http.StatusBadRequest, "cannot_remove_owner", "不能移除项目所有者", nil)
+	}
+	// 家庭管理员仅可管理外部协作者与访客，不可移除所有者或其他家庭管理员
+	if !actor.IsOwner() && targetRole == authz.RoleFamilyAdmin {
+		return e.ForbiddenError("仅项目所有者可移除家庭管理员", nil)
 	}
 
 	removedUserID := target.GetString("user")
@@ -266,7 +273,8 @@ type createInvitationReq struct {
 
 func handleCreateInvitation(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectOwner(e, projectID); err != nil {
+	actor, err := authz.RequireFamilyMember(e, projectID)
+	if err != nil {
 		return err
 	}
 
@@ -279,9 +287,15 @@ func handleCreateInvitation(e *core.RequestEvent) error {
 	if role == "" {
 		role = authz.RoleFamilyAdmin
 	}
-	// M1 仅开放家庭管理员邀请，工长与访客在 M3 启用。
-	if role != authz.RoleFamilyAdmin {
-		return authz.WriteError(e, http.StatusBadRequest, "role_not_supported", "当前版本仅支持邀请家庭管理员", nil)
+	switch role {
+	case authz.RoleFamilyAdmin:
+		if !actor.IsOwner() {
+			return e.ForbiddenError("仅项目所有者可邀请家庭管理员", nil)
+		}
+	case authz.RoleCollaborator, authz.RoleGuest:
+		// 所有者与家庭管理员均可邀请外部协作者（工长）和访客
+	default:
+		return authz.WriteError(e, http.StatusBadRequest, "role_not_supported", "不支持的成员角色", nil)
 	}
 
 	ttlHours := req.TTLHours
@@ -325,7 +339,7 @@ func handleCreateInvitation(e *core.RequestEvent) error {
 
 func handleListInvitations(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
-	if _, err := authz.RequireProjectOwner(e, projectID); err != nil {
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
 		return err
 	}
 
@@ -353,13 +367,17 @@ func handleListInvitations(e *core.RequestEvent) error {
 func handleRevokeInvitation(e *core.RequestEvent) error {
 	projectID := e.Request.PathValue("id")
 	invID := e.Request.PathValue("invitationId")
-	if _, err := authz.RequireProjectOwner(e, projectID); err != nil {
+	actor, err := authz.RequireFamilyMember(e, projectID)
+	if err != nil {
 		return err
 	}
 
 	inv, err := e.App.FindRecordById("invitations", invID)
 	if err != nil || inv.GetString("project") != projectID {
 		return e.NotFoundError("邀请不存在", nil)
+	}
+	if !actor.IsOwner() && inv.GetString("role") == authz.RoleFamilyAdmin {
+		return e.ForbiddenError("仅项目所有者可撤销家庭管理员邀请", nil)
 	}
 	if !inv.GetDateTime("usedAt").IsZero() {
 		return authz.WriteError(e, http.StatusConflict, "invitation_used", "该邀请已被使用，无法撤销", nil)
@@ -448,7 +466,7 @@ func handleAcceptInvitation(e *core.RequestEvent) error {
 
 		projectID := inv.GetString("project")
 		role := inv.GetString("role")
-		if role != authz.RoleFamilyAdmin {
+		if role != authz.RoleFamilyAdmin && role != authz.RoleCollaborator && role != authz.RoleGuest {
 			return errInvalid
 		}
 
@@ -488,6 +506,7 @@ func handleAcceptInvitation(e *core.RequestEvent) error {
 		member.Set("user", e.Auth.Id)
 		member.Set("role", role)
 		member.Set("status", authz.StatusActive)
+		member.Set("familyUser", authz.FamilyUserFieldValue(role, e.Auth.Id))
 		if err := txApp.Save(member); err != nil {
 			return err
 		}

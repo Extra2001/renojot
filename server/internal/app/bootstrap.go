@@ -6,12 +6,13 @@ import (
 	"github.com/Extra2001/renojot/server/internal/projects"
 	"github.com/Extra2001/renojot/server/internal/realtime"
 	"github.com/Extra2001/renojot/server/internal/records"
+	"github.com/Extra2001/renojot/server/internal/site"
 	_ "github.com/Extra2001/renojot/server/migrations"
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// Version is the M2 server version string reported by /api/renovation/v1/health.
-const Version = "0.2.0-m2"
+// Version is the M3 server version string reported by /api/renovation/v1/health.
+const Version = "0.3.0-m3"
 
 // Register wires all RenoJot hooks and custom routes onto a PocketBase core.App.
 func Register(app core.App) {
@@ -22,6 +23,7 @@ func Register(app core.App) {
 		records.RegisterRoutes(se)
 		items.RegisterRoutes(se)
 		finance.RegisterRoutes(se)
+		site.RegisterRoutes(se)
 		return se.Next()
 	})
 }

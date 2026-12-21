@@ -58,6 +58,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (loc == '/auth' || loc == '/onboarding' || loc == '/loading') {
         return '/home';
       }
+      final active = proj.activeProject;
+      if (active != null &&
+          !active.isFamilyMember &&
+          (loc == '/items' || loc == '/finance')) {
+        return '/home';
+      }
       return null;
     },
     routes: [

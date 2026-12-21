@@ -18,7 +18,7 @@ An open-source, cross-platform home renovation planner for budgeting, shopping, 
 | Go Module | `github.com/Extra2001/renojot/server`（位于 `server/`） |
 | 服务端程序 / 数据目录 | `renojot-server` / `renojot-data` |
 
-## 技术栈与锁定版本（M0 ～ M2）
+## 技术栈与锁定版本（M0 ～ M3）
 
 - **客户端**：Flutter `3.50.3`（stable）、Dart `3.14.3`、官方 Material Design 3（`material_ui`）、`flutter_riverpod 2.6.1`、`go_router 14.8.1`、`pocketbase 0.26.0`
 - **服务端**：Go `1.27.0`、PocketBase Framework `v0.40.6`、内置 SQLite 与受保护本地附件（单二进制，无外部数据库/对象存储/消息队列）

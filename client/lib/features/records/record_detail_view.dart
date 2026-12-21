@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/models.dart';
+import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
+import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
 
 class RecordDetailPage extends ConsumerWidget {
@@ -364,6 +366,13 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
   Widget build(BuildContext context) {
     final record = widget.record;
     final ctrl = ref.read(recordControllerProvider.notifier);
+    final activeProject = ref.watch(projectControllerProvider).activeProject;
+    final currentUserId = ref.watch(authControllerProvider).user?.id ?? '';
+    final isFamily = activeProject?.isFamilyMember ?? false;
+    final canEditThisRecord =
+        isFamily ||
+        ((activeProject?.isCollaborator ?? false) &&
+            record.createdBy == currentUserId);
     // 监听 fileToken 变化以在令牌刷新后重新加载受保护图片
     ref.watch(recordControllerProvider.select((s) => s.fileToken));
     final tt = Theme.of(context).textTheme;
@@ -387,8 +396,13 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
             ),
             if (record.roomName.isNotEmpty)
               Chip(label: Text('房间：${record.roomName}')),
+            if (record.wallLabel.isNotEmpty)
+              Chip(label: Text('墙面：${record.wallLabel}')),
             if (record.stageName.isNotEmpty)
               Chip(label: Text('阶段：${record.stageName}')),
+            Chip(
+              label: Text(record.visibility == 'shared' ? '施工方与访客可见' : '仅家庭可见'),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -421,58 +435,61 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
           ),
           const SizedBox(height: 16),
         ],
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _editContentDialog,
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('编辑正文'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _addPhotos,
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: const Text('补充附件'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _busy ? null : _linkToItemDialog,
-              icon: const Icon(Icons.link),
-              label: const Text('关联物品'),
-            ),
-          ],
-        ),
-        const Divider(height: 32),
-        Text('追加备注', style: tt.titleSmall),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _noteController,
-          minLines: 2,
-          maxLines: 4,
-          decoration: const InputDecoration(
-            hintText: '补充尺寸、报价说明或确认结论...',
-            border: OutlineInputBorder(),
+        if (canEditThisRecord) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _editContentDialog,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('编辑正文'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _addPhotos,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: const Text('补充附件'),
+              ),
+              if (isFamily)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _linkToItemDialog,
+                  icon: const Icon(Icons.link),
+                  label: const Text('关联物品'),
+                ),
+            ],
           ),
-        ),
-        if (_error != null) ...[
+          const Divider(height: 32),
+          Text('追加备注', style: tt.titleSmall),
           const SizedBox(height: 8),
-          Text(_error!, style: tt.bodySmall?.copyWith(color: cs.error)),
-        ],
-        const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton.icon(
-            onPressed: _busy ? null : _appendNote,
-            icon: _busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.send_outlined),
-            label: const Text('保存备注'),
+          TextField(
+            controller: _noteController,
+            minLines: 2,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              hintText: '补充尺寸、施工说明或确认结论...',
+              border: OutlineInputBorder(),
+            ),
           ),
-        ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: tt.bodySmall?.copyWith(color: cs.error)),
+          ],
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: _busy ? null : _appendNote,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send_outlined),
+              label: const Text('保存备注'),
+            ),
+          ),
+        ],
       ],
     );
   }

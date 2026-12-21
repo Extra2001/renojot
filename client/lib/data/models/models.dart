@@ -356,7 +356,6 @@ class PendingRecordDraft {
     required this.files,
     required this.createdAt,
     required this.errorMessage,
-    this.isRetrying = false,
   });
 
   final String clientOpId;
@@ -369,24 +368,50 @@ class PendingRecordDraft {
   final List<PickedAttachment> files;
   final DateTime createdAt;
   final String errorMessage;
+
+  PendingDraftSummary summary() => PendingDraftSummary(
+    clientOpId: clientOpId,
+    projectId: projectId,
+    content: content,
+    createdAt: createdAt,
+    errorMessage: errorMessage,
+    attachmentCount: files.length,
+  );
+}
+
+/// 列表只持有摘要，不能直接用来提交记录。
+class PendingDraftSummary {
+  const PendingDraftSummary({
+    required this.clientOpId,
+    required this.projectId,
+    required this.content,
+    required this.createdAt,
+    required this.errorMessage,
+    required this.attachmentCount,
+    this.isRetrying = false,
+  });
+
+  final String clientOpId;
+  final String projectId;
+  final String content;
+  final DateTime createdAt;
+  final String errorMessage;
+  final int attachmentCount;
   final bool isRetrying;
 
-  PendingRecordDraft copyWith({String? errorMessage, bool? isRetrying}) {
-    return PendingRecordDraft(
-      clientOpId: clientOpId,
-      projectId: projectId,
-      content: content,
-      roomName: roomName,
-      wallLabel: wallLabel,
-      stageName: stageName,
-      visibility: visibility,
-      files: files,
-      createdAt: createdAt,
-      errorMessage: errorMessage ?? this.errorMessage,
-      isRetrying: isRetrying ?? this.isRetrying,
-    );
-  }
+  PendingDraftSummary copyWith({String? errorMessage, bool? isRetrying}) =>
+      PendingDraftSummary(
+        clientOpId: clientOpId,
+        projectId: projectId,
+        content: content,
+        createdAt: createdAt,
+        errorMessage: errorMessage ?? this.errorMessage,
+        attachmentCount: attachmentCount,
+        isRetrying: isRetrying ?? this.isRetrying,
+      );
 }
+
+typedef DraftIssue = ({String key, String description});
 
 /// 随手拍离开时暂存的草稿。
 class ComposeDraft {

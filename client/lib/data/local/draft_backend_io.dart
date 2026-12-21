@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -7,6 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'draft_backend.dart';
+
+Future<String> attachmentHash(Uint8List bytes) =>
+    Isolate.run(() => sha256.convert(bytes).toString());
 
 class PlatformDraftBackend implements DraftBackend {
   PlatformDraftBackend({this.directory});
@@ -18,7 +22,11 @@ class PlatformDraftBackend implements DraftBackend {
         Directory(
           '${(await getApplicationSupportDirectory()).path}/renojot-drafts',
         );
-    await root.create(recursive: true);
+    return Isolate.run(() => _withDatabase(root, action));
+  }
+
+  T _withDatabase<T>(Directory root, T Function(Database, Directory) action) {
+    root.createSync(recursive: true);
     final db = sqlite3.open('${root.path}/drafts.sqlite');
     try {
       db.execute('PRAGMA secure_delete=ON');
@@ -38,23 +46,30 @@ class PlatformDraftBackend implements DraftBackend {
       Directory('${_user(root, key).path}/${_hash(key)}');
 
   @override
-  Future<Map<String, StoredDraft>> read(String prefix) => _run((db, root) {
-    final result = <String, StoredDraft>{};
-    for (final row in db.select('SELECT * FROM drafts WHERE instr(id,?)=1', [
-      prefix,
-    ])) {
-      final key = row['id'] as String;
-      final files = <String, Uint8List>{};
-      for (final ref
-          in (jsonDecode(row['refs'] as String) as List).cast<String>()) {
-        if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(ref)) {
-          throw const FormatException('附件引用无效');
-        }
-        files[ref] = File('${_folder(root, key).path}/$ref').readAsBytesSync();
+  Future<Map<String, String>> readMetadata(String prefix) => _run(
+    (db, _) => {
+      for (final row in db.select(
+        'SELECT id, metadata FROM drafts WHERE instr(id,?)=1',
+        [prefix],
+      ))
+        row['id'] as String: row['metadata'] as String,
+    },
+  );
+
+  @override
+  Future<StoredDraft> readDraft(String key) => _run((db, root) {
+    final row = db.select('SELECT metadata, refs FROM drafts WHERE id=?', [
+      key,
+    ]).single;
+    final files = <String, Uint8List>{};
+    for (final ref
+        in (jsonDecode(row['refs'] as String) as List).cast<String>()) {
+      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(ref)) {
+        throw const FormatException('附件引用无效');
       }
-      result[key] = (metadata: row['metadata'] as String, files: files);
+      files[ref] = File('${_folder(root, key).path}/$ref').readAsBytesSync();
     }
-    return result;
+    return (metadata: row['metadata'] as String, files: files);
   });
 
   @override

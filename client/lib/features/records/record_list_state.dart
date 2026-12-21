@@ -7,6 +7,7 @@ class RecordListState {
     this.draftError,
     this.records = const [],
     this.pendingDrafts = const [],
+    this.draftIssues = const [],
     this.composeDraft = const ComposeDraft(),
     this.filterAuthorId,
     this.filterRoom,
@@ -24,7 +25,8 @@ class RecordListState {
   final bool draftsReady;
   final String? draftError;
   final List<SiteRecord> records;
-  final List<PendingRecordDraft> pendingDrafts;
+  final List<PendingDraftSummary> pendingDrafts;
+  final List<DraftIssue> draftIssues;
   final ComposeDraft composeDraft;
   final String? filterAuthorId;
   final String? filterRoom;
@@ -108,7 +110,7 @@ class RecordListState {
         .toList(growable: false);
   }
 
-  List<PendingRecordDraft> get currentProjectPending {
+  List<PendingDraftSummary> get currentProjectPending {
     if (projectId == null) return const [];
     return pendingDrafts
         .where((d) => d.projectId == projectId)
@@ -132,7 +134,8 @@ class RecordListState {
     bool? draftsReady,
     String? draftError,
     List<SiteRecord>? records,
-    List<PendingRecordDraft>? pendingDrafts,
+    List<PendingDraftSummary>? pendingDrafts,
+    List<DraftIssue>? draftIssues,
     ComposeDraft? composeDraft,
     String? filterAuthorId,
     bool clearFilterAuthor = false,
@@ -158,6 +161,7 @@ class RecordListState {
       projectId: clearProjectId ? null : (projectId ?? this.projectId),
       records: records ?? this.records,
       pendingDrafts: pendingDrafts ?? this.pendingDrafts,
+      draftIssues: draftIssues ?? this.draftIssues,
       composeDraft: composeDraft ?? this.composeDraft,
       filterAuthorId: clearFilterAuthor
           ? null

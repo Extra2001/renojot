@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +14,7 @@ import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
+import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/site/site_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +41,32 @@ class _FakeRecordController extends RecordController {
 
   @override
   RecordListState build() => _initial;
+}
+
+class _UploadingController extends _FakeRecordController {
+  _UploadingController()
+    : super(
+        const RecordListState(
+          projectId: 'p1',
+          composeDraft: ComposeDraft(content: '照片说明', roomName: '餐厅'),
+        ),
+      );
+
+  final submitted = Completer<void>();
+
+  @override
+  Future<({bool synced, bool queued, String? error})> submitRecord({
+    required String content,
+    required String roomName,
+    String wallLabel = '',
+    required String stageName,
+    String visibility = 'family',
+    required List<PickedAttachment> files,
+    String? existingClientOpId,
+  }) async {
+    await submitted.future;
+    return (synced: false, queued: false, error: '上传失败');
+  }
 }
 
 class _FakeItemController extends ItemController {
@@ -67,6 +96,41 @@ class _FakeSiteController extends SiteController {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('上传期间锁定正文和三个选填字段，失败后恢复编辑', (tester) async {
+    final controller = _UploadingController();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          projectControllerProvider.overrideWith(
+            () => _FakeProjectController(const ProjectState()),
+          ),
+          recordControllerProvider.overrideWith(() => controller),
+        ],
+        child: const MaterialApp(home: ComposeRecordPage()),
+      ),
+    );
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(4));
+    await tester.ensureVisible(find.text('保存记录'));
+    await tester.tap(find.text('保存记录'));
+    await tester.pump();
+    expect(tester.widgetList<TextField>(fields).map((f) => f.enabled), [
+      false,
+      false,
+      false,
+      false,
+    ]);
+    controller.submitted.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<TextField>(fields).map((f) => f.enabled), [
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(find.text('餐厅'), findsOneWidget);
   });
 
   test('AppConfig 保存并规范化服务端地址', () async {
@@ -360,7 +424,10 @@ void main() {
           ),
           recordControllerProvider.overrideWith(
             () => _FakeRecordController(
-              RecordListState(projectId: 'p1', pendingDrafts: [pending]),
+              RecordListState(
+                projectId: 'p1',
+                pendingDrafts: [pending.summary()],
+              ),
             ),
           ),
           itemControllerProvider.overrideWith(

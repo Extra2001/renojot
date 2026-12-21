@@ -59,6 +59,7 @@ class RecordController extends Notifier<RecordListState> {
         state = state.copyWith(
           composeDraft: local.compose,
           pendingDrafts: local.pending,
+          draftIssues: local.issues,
           draftsReady: true,
         );
       }
@@ -352,7 +353,7 @@ class RecordController extends Notifier<RecordListState> {
           return (synced: false, queued: true, error: '已保存至原项目待发列表');
         }
         final nextPending = [
-          pending,
+          pending.summary(),
           ...state.pendingDrafts.where((d) => d.clientOpId != opId),
         ];
         state = state.copyWith(
@@ -370,8 +371,10 @@ class RecordController extends Notifier<RecordListState> {
       (d) => d.clientOpId == clientOpId,
     );
     if (idx < 0) return null;
-    final draft = state.pendingDrafts[idx];
-    if (draft.isRetrying) return '正在重发';
+    final summary = state.pendingDrafts[idx];
+    if (summary.isRetrying) return '正在重发';
+    final uid = ref.read(authControllerProvider).user?.id;
+    if (uid == null || summary.projectId != state.projectId) return '项目已切换';
     final token = _epoch;
 
     state = state.copyWith(
@@ -382,6 +385,18 @@ class RecordController extends Notifier<RecordListState> {
     );
 
     try {
+      final PendingRecordDraft draft;
+      try {
+        draft = await ref
+            .read(offlineQueueStoreProvider)
+            .loadPending(uid, summary.projectId, clientOpId);
+      } catch (_) {
+        throw const AppError(
+          kind: AppErrorKind.validation,
+          message: '本机记录或附件无法读取或校验失败，未发送。请检查原件后重试。',
+        );
+      }
+      if (token != _epoch) return '项目已切换';
       final created = await ref
           .read(recordRepositoryProvider)
           .createRecord(
@@ -425,6 +440,26 @@ class RecordController extends Notifier<RecordListState> {
     }
   }
 
+  Future<String?> discardDraftIssue(DraftIssue issue) async {
+    final token = _epoch;
+    final uid = ref.read(authControllerProvider).user?.id;
+    final pid = state.projectId;
+    if (uid == null || pid == null || !state.draftIssues.contains(issue)) {
+      return '项目已切换';
+    }
+    try {
+      await ref.read(offlineQueueStoreProvider).discardIssue(uid, pid, issue);
+    } catch (_) {
+      return '本机草稿删除失败';
+    }
+    if (token == _epoch) {
+      state = state.copyWith(
+        draftIssues: state.draftIssues.where((d) => d != issue).toList(),
+      );
+    }
+    return null;
+  }
+
   Future<String?> discardPendingDraft(String clientOpId) async {
     final token = _epoch;
     final uid = ref.read(authControllerProvider).user?.id;
@@ -448,10 +483,12 @@ class RecordController extends Notifier<RecordListState> {
   }
 
   Future<({int succeeded, int failed})> retryAllPendingDrafts() async {
-    final targets = List<PendingRecordDraft>.from(state.currentProjectPending);
+    final token = _epoch;
+    final targets = state.currentProjectPending;
     var ok = 0;
     var fail = 0;
     for (final d in targets) {
+      if (token != _epoch) break;
       final err = await retryPendingDraft(d.clientOpId);
       if (err == null) {
         ok++;

@@ -1,33 +1,74 @@
+import 'dart:js_interop';
 import 'dart:typed_data';
 
 import 'package:idb_shim/idb_client_native.dart';
 
 import 'draft_backend.dart';
 
+@JS('crypto.subtle.digest')
+external JSPromise<JSArrayBuffer> _digest(
+  JSString algorithm,
+  JSUint8Array bytes,
+);
+
+Future<String> attachmentHash(Uint8List bytes) async {
+  final hash = await _digest('SHA-256'.toJS, bytes.toJS).toDart;
+  return hash.toDart
+      .asUint8List()
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join();
+}
+
 class PlatformDraftBackend implements DraftBackend {
   static const _store = 'drafts';
   late final _db = idbFactoryNative.open(
     'renojot-offline',
-    version: 1,
+    version: 2,
     onUpgradeNeeded: (event) {
-      event.database.createObjectStore(_store);
+      final store = event.oldVersion == 0
+          ? event.database.createObjectStore(_store)
+          : event.transaction.objectStore(_store);
+      // IndexedDB indexes existing v1 rows without cloning their files into Dart.
+      store.createIndex('summary', ['key', 'metadata']);
     },
   );
   KeyRange _range(String prefix) => KeyRange.bound(prefix, '$prefix\uffff');
 
   @override
-  Future<Map<String, StoredDraft>> read(String prefix) async {
+  Future<Map<String, String>> readMetadata(String prefix) async {
     final tx = (await _db).transaction(_store, idbModeReadOnly);
-    final rows = await tx.objectStore(_store).getAll(_range(prefix));
-    await tx.completed;
-    final result = <String, StoredDraft>{};
-    for (final row in rows.cast<Map>()) {
-      result[row['key'] as String] = (
-        metadata: row['metadata'] as String,
-        files: Map<String, Uint8List>.from(row['files'] as Map),
-      );
+    final store = tx.objectStore(_store);
+    final keys = store.getAllKeys(_range(prefix));
+    final result = <String, String>{};
+    await for (final cursor
+        in store
+            .index('summary')
+            .openKeyCursor(
+              range: KeyRange.bound([prefix], ['$prefix\uffff']),
+              autoAdvance: true,
+            )) {
+      final pair = cursor.key as List;
+      if (pair.first == cursor.primaryKey && pair.last is String) {
+        result[pair.first as String] = pair.last as String;
+      }
     }
+    // Rows with missing or invalid index keys must remain individually visible.
+    for (final key in (await keys).whereType<String>()) {
+      result.putIfAbsent(key, () => '');
+    }
+    await tx.completed;
     return result;
+  }
+
+  @override
+  Future<StoredDraft> readDraft(String key) async {
+    final tx = (await _db).transaction(_store, idbModeReadOnly);
+    final row = await tx.objectStore(_store).getObject(key) as Map;
+    await tx.completed;
+    return (
+      metadata: row['metadata'] as String,
+      files: Map<String, Uint8List>.from(row['files'] as Map),
+    );
   }
 
   @override

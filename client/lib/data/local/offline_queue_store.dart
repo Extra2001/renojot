@@ -1,17 +1,18 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'draft_backend.dart';
 import 'draft_backend_io.dart'
     if (dart.library.js_interop) 'draft_backend_web.dart';
+import 'draft_codec.dart';
 
 typedef ProjectDrafts = ({
   ComposeDraft compose,
-  List<PendingRecordDraft> pending,
+  List<PendingDraftSummary> pending,
+  List<DraftIssue> issues,
 });
 
 class OfflineQueueStore {
@@ -19,7 +20,8 @@ class OfflineQueueStore {
     : _backend = backend ?? PlatformDraftBackend();
   final SharedPreferences _prefs;
   final DraftBackend _backend;
-  final _refs = Expando<String>();
+  final _codec = DraftCodec();
+  final _active = <String, String>{};
   Future<void> _tail = Future.value();
 
   // Serialize autosaves, enqueue, retry and logout. Failures always reach the caller.
@@ -30,109 +32,67 @@ class OfflineQueueStore {
   }
 
   String _prefix(String uid, String pid) => '$uid/$pid/';
-  String _compose(String uid, String pid) => '${_prefix(uid, pid)}compose';
-  String _pending(String uid, String pid, String op) =>
-      '${_prefix(uid, pid)}pending/$op';
+  String _compose(String uid, String pid) =>
+      _active[_prefix(uid, pid)] ?? '$uid/$pid/compose';
+  String _pending(String uid, String pid, String op) => '$uid/$pid/pending/$op';
 
-  StoredDraft _encode(ComposeDraft d, {PendingRecordDraft? pending}) {
-    final files = <String, Uint8List>{};
-    final refs = <Map<String, dynamic>>[];
-    for (final file in d.files) {
-      if (file.bytes.isEmpty) throw const FormatException('附件为空');
-      final id = _refs[file] ??= sha256.convert(file.bytes).toString();
-      files[id] = file.bytes;
-      refs.add({'name': file.name, 'mimeType': file.mimeType, 'ref': id});
-    }
-    return (
-      metadata: jsonEncode({
-        'content': d.content,
-        'roomName': d.roomName,
-        'wallLabel': d.wallLabel,
-        'stageName': d.stageName,
-        'visibility': d.visibility,
-        'clientOpId': d.clientOpId,
-        'files': refs,
-        if (pending != null) ...{
-          'projectId': pending.projectId,
-          'createdAt': pending.createdAt.toIso8601String(),
-          'errorMessage': pending.errorMessage,
-        },
-      }),
-      files: files,
-    );
-  }
-
-  ComposeDraft _decode(Map m, Map<String, Uint8List>? files) {
-    final attachments = <PickedAttachment>[];
-    for (final f in (m['files'] as List).cast<Map>()) {
-      final bytes = files == null
-          ? base64Decode(f['b64'] as String)
-          : files[f['ref']];
-      if (bytes == null || bytes.isEmpty) throw const FormatException('附件缺失');
-      final hash = sha256.convert(bytes).toString();
-      if (files != null && hash != f['ref']) {
-        throw const FormatException('附件校验失败');
-      }
-      final file = PickedAttachment(
-        name: f['name'] as String,
-        mimeType: f['mimeType'] as String?,
-        bytes: bytes,
-      );
-      _refs[file] = hash;
-      attachments.add(file);
-    }
-    return ComposeDraft(
-      content: m['content'] as String,
-      roomName: m['roomName'] as String,
-      wallLabel: m['wallLabel'] as String,
-      stageName: m['stageName'] as String,
-      visibility: m['visibility'] as String,
-      clientOpId: m['clientOpId'] as String?,
-      files: attachments,
-    );
-  }
-
-  PendingRecordDraft _asPending(Map m, ComposeDraft d) {
-    if (d.content.trim().isEmpty && d.files.isEmpty) {
-      throw const FormatException('待发内容缺失');
-    }
-    return PendingRecordDraft(
-      clientOpId: d.clientOpId!,
-      projectId: m['projectId'] as String,
-      content: d.content,
-      roomName: d.roomName,
-      wallLabel: d.wallLabel,
-      stageName: d.stageName,
-      visibility: d.visibility,
-      files: d.files,
-      createdAt: DateTime.parse(m['createdAt'] as String),
-      errorMessage: m['errorMessage'] as String,
-    );
-  }
-
-  // M4 keys are removed only after all existing bytes have been committed.
+  // Keep malformed M4 entries verbatim, out of the metadata index. Never
+  // remove the old preferences until both healthy and damaged rows are durable.
   Future<void> _migrate(String uid, String pid) async {
     final pendingKey = 'renojot_v1_pending_$uid';
     final draftKey = 'renojot_v1_draft_${uid}_$pid';
-    final writes = <String, StoredDraft>{};
     final raw = _prefs.getString(pendingKey);
-    if (raw != null) {
-      for (final row in (jsonDecode(raw) as List).cast<Map>()) {
-        final d = _decode(row, null);
-        final p = _asPending(row, d);
-        writes[_pending(uid, p.projectId, p.clientOpId)] = _encode(
-          d,
-          pending: p,
-        );
-      }
-    }
     final draft = _prefs.getString(draftKey);
-    if (draft != null) {
-      writes[_compose(uid, pid)] = _encode(
-        _decode(jsonDecode(draft) as Map, null),
+    if (raw == null && draft == null) return;
+    final writes = <String, StoredDraft>{};
+
+    Future<void> isolate(String project, String source, String data) async {
+      final bytes = Uint8List.fromList(utf8.encode(data));
+      final hash = await attachmentHash(bytes);
+      writes['$uid/$project/damaged/$source-$hash'] = (
+        metadata: '{}',
+        files: {hash: bytes},
       );
     }
-    if (raw == null && draft == null) return;
+
+    if (raw != null) {
+      List rows = const [];
+      try {
+        rows = jsonDecode(raw) as List;
+      } catch (error) {
+        if (error is! FormatException && error is! TypeError) rethrow;
+        await isolate(pid, 'queue', raw);
+      }
+      for (final (index, row) in rows.indexed) {
+        final project = row is Map ? row['projectId'] : null;
+        try {
+          final p = _codec.summary(row as Map);
+          final key = _pending(uid, p.projectId, p.clientOpId);
+          if (writes.containsKey(key)) throw const FormatException('重复待发记录');
+          final d = await _codec.decode(row, null);
+          writes[key] = await _codec.encode(d, pending: _codec.pending(p, d));
+        } catch (error) {
+          if (error is! FormatException && error is! TypeError) rethrow;
+          await isolate(
+            project is String && project.isNotEmpty && !project.contains('/')
+                ? project
+                : pid,
+            'pending-$index',
+            jsonEncode(row),
+          );
+        }
+      }
+    }
+    if (draft != null) {
+      try {
+        final d = await _codec.decode(jsonDecode(draft) as Map, null);
+        if (d.isEmpty) throw const FormatException('旧草稿内容缺失');
+        writes[_compose(uid, pid)] = await _codec.encode(d);
+      } catch (error) {
+        if (error is! FormatException && error is! TypeError) rethrow;
+        await isolate(pid, 'compose', draft);
+      }
+    }
     await _backend.commit(writes, []);
     for (final key in [
       if (raw != null) pendingKey,
@@ -142,37 +102,90 @@ class OfflineQueueStore {
     }
   }
 
+  PendingDraftSummary _summary(String uid, String pid, String key, Map m) {
+    final p = _codec.summary(m);
+    if (p.projectId != pid || key != _pending(uid, pid, p.clientOpId)) {
+      throw const FormatException('待发记录不匹配');
+    }
+    return p;
+  }
+
   Future<ProjectDrafts> load(String uid, String pid) => _run(() async {
     await _migrate(uid, pid);
-    final rows = await _backend.read(_prefix(uid, pid));
-    var compose = const ComposeDraft();
-    final pending = <PendingRecordDraft>[];
+    final prefix = _prefix(uid, pid);
+    final rows = await _backend.readMetadata(prefix);
+    final pending = <PendingDraftSummary>[];
+    final issues = <DraftIssue>[];
+    final composeKeys = <int, String>{};
     for (final e in rows.entries) {
-      final m = jsonDecode(e.value.metadata) as Map;
-      final d = _decode(m, e.value.files);
-      if (e.key == _compose(uid, pid)) {
-        compose = d;
-      } else {
-        final p = _asPending(m, d);
-        if (p.projectId != pid || e.key != _pending(uid, pid, p.clientOpId)) {
-          throw const FormatException('待发记录不匹配');
+      final suffix = e.key.substring(prefix.length);
+      if (suffix.startsWith('damaged/')) {
+        issues.add((key: e.key, description: '旧版草稿内容不完整，已保留本机原始数据。'));
+        continue;
+      }
+      try {
+        if (suffix == 'compose' || suffix.startsWith('compose/')) {
+          final generation = suffix == 'compose'
+              ? 0
+              : int.parse(suffix.substring(8));
+          if (generation < 0 || composeKeys.containsKey(generation)) {
+            throw const FormatException('草稿编号无效');
+          }
+          composeKeys[generation] = e.key;
+        } else {
+          pending.add(_summary(uid, pid, e.key, jsonDecode(e.value) as Map));
         }
-        pending.add(p);
+      } catch (error) {
+        if (error is! FormatException && error is! TypeError) rethrow;
+        issues.add((key: e.key, description: '待发记录信息损坏，无法发送。'));
       }
     }
+
+    // Leave a damaged compose row and its original directory untouched. Only
+    // the newest generation can be active, including after an app restart.
+    var compose = const ComposeDraft();
+    var active = '${prefix}compose';
+    if (composeKeys.isNotEmpty) {
+      final newest = composeKeys.keys.reduce((a, b) => a > b ? a : b);
+      active = composeKeys.remove(newest)!;
+      try {
+        final row = await _backend.readDraft(active);
+        compose = await _codec.decode(
+          jsonDecode(row.metadata) as Map,
+          row.files,
+        );
+      } catch (_) {
+        composeKeys[newest] = active;
+        active = '${prefix}compose/${newest + 1}';
+      }
+      for (final key in composeKeys.values) {
+        issues.add((key: key, description: '编辑中的草稿或附件无法读取，已单独保留。'));
+      }
+    }
+    _active[prefix] = active;
     pending.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return (compose: compose, pending: pending);
+    return (compose: compose, pending: pending, issues: issues);
   });
 
+  Future<PendingRecordDraft> loadPending(String uid, String pid, String op) =>
+      _run(() async {
+        final key = _pending(uid, pid, op);
+        final row = await _backend.readDraft(key);
+        final m = jsonDecode(row.metadata) as Map;
+        final summary = _summary(uid, pid, key, m);
+        final draft = await _codec.decode(m, row.files);
+        return _codec.pending(summary, draft);
+      });
+
   Future<void> saveComposeDraft(String uid, String pid, ComposeDraft d) =>
-      _run(() {
+      _run(() async {
         final key = _compose(uid, pid);
         return d.isEmpty
             ? _backend.commit({}, [key])
-            : _backend.commit({key: _encode(d)}, []);
+            : _backend.commit({key: await _codec.encode(d)}, []);
       });
 
-  Future<void> enqueue(String uid, PendingRecordDraft p) => _run(() {
+  Future<void> enqueue(String uid, PendingRecordDraft p) => _run(() async {
     final d = ComposeDraft(
       clientOpId: p.clientOpId,
       content: p.content,
@@ -183,7 +196,12 @@ class OfflineQueueStore {
       files: p.files,
     );
     return _backend.commit(
-      {_pending(uid, p.projectId, p.clientOpId): _encode(d, pending: p)},
+      {
+        _pending(uid, p.projectId, p.clientOpId): await _codec.encode(
+          d,
+          pending: p,
+        ),
+      },
       [_compose(uid, p.projectId)],
     );
   });
@@ -191,9 +209,19 @@ class OfflineQueueStore {
   Future<void> removePending(String uid, String pid, String op) =>
       _run(() => _backend.commit({}, [_pending(uid, pid, op)]));
 
+  Future<void> discardIssue(String uid, String pid, DraftIssue issue) =>
+      _run(() async {
+        if (!issue.key.startsWith(_prefix(uid, pid)) ||
+            issue.key == _compose(uid, pid)) {
+          throw StateError('草稿已切换');
+        }
+        await _backend.commit({}, [issue.key]);
+      });
+
   Future<void> clearAllForUser(String uid) => _run(() async {
     if (uid.isEmpty) throw ArgumentError('缺少账号');
     await _backend.clear('$uid/');
+    _active.removeWhere((key, _) => key.startsWith('$uid/'));
     for (final key in _prefs.getKeys().where(
       (k) =>
           k == 'renojot_v1_pending_$uid' ||

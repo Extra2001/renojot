@@ -139,6 +139,35 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
     super.dispose();
   }
 
+  Future<void> _confirmDiscard(
+    String title,
+    Future<String?> Function() discard,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: const Text('这条记录和所附照片会从本机删除，无法撤销。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('保留'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('放弃记录'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final error = await discard();
+    if (mounted && error != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final recState = widget.recState;
@@ -250,6 +279,21 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                 child: const Text('重试'),
               ),
             ),
+          for (final (i, issue) in recState.draftIssues.indexed)
+            ListTile(
+              leading: Icon(Icons.warning_amber, color: cs.error),
+              title: Text('异常草稿 ${i + 1}'),
+              subtitle: Text(issue.description),
+              trailing: TextButton(
+                onPressed: () => _confirmDiscard(
+                  '放弃异常草稿 ${i + 1}？',
+                  () => ref
+                      .read(recordControllerProvider.notifier)
+                      .discardDraftIssue(issue),
+                ),
+                child: const Text('放弃'),
+              ),
+            ),
           if (recState.errorMessage != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -327,11 +371,11 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                       const SizedBox(height: 6),
                       if (draft.content.isNotEmpty)
                         Text(draft.content, style: tt.bodyMedium),
-                      if (draft.files.isNotEmpty)
+                      if (draft.attachmentCount > 0)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
                           child: Text(
-                            '包含 ${draft.files.length} 个待发附件',
+                            '包含 ${draft.attachmentCount} 个待发附件',
                             style: tt.bodySmall,
                           ),
                         ),
@@ -369,41 +413,12 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                           TextButton(
                             onPressed: draft.isRetrying
                                 ? null
-                                : () async {
-                                    final confirmed = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        title: const Text('放弃这条待发记录？'),
-                                        content: const Text(
-                                          '这条记录和所附照片会从本机删除，无法撤销。',
-                                        ),
-                                        actions: [
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, false),
-                                            child: const Text('保留'),
-                                          ),
-                                          TextButton(
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, true),
-                                            child: const Text('放弃记录'),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                    if (confirmed != true || !context.mounted) {
-                                      return;
-                                    }
-                                    final error = await ref
+                                : () => _confirmDiscard(
+                                    '放弃这条待发记录？',
+                                    () => ref
                                         .read(recordControllerProvider.notifier)
-                                        .discardPendingDraft(draft.clientOpId);
-                                    if (context.mounted && error != null) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                            SnackBar(content: Text(error)),
-                                          );
-                                    }
-                                  },
+                                        .discardPendingDraft(draft.clientOpId),
+                                  ),
                             child: const Text('放弃'),
                           ),
                         ],

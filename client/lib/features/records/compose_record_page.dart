@@ -62,6 +62,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
   late List<PickedAttachment> _files;
   late String _clientOpId;
   bool _submitting = false;
+  bool _picking = false;
   bool _saving = false;
   bool _saveFailed = false;
   int _revision = 0;
@@ -106,6 +107,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
 
   Future<void> _lastSave = Future.value();
   void _saveDraft() {
+    if (_submitting) return;
     _lastSave = _writeDraft();
   }
 
@@ -137,6 +139,16 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
       if (mounted && rev == _revision) setState(() => _saveFailed = true);
     } finally {
       if (mounted && rev == _revision) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _pick(Future<void> Function() action) async {
+    if (_submitting || _picking) return;
+    setState(() => _picking = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _picking = false);
     }
   }
 
@@ -220,6 +232,8 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
   }
 
   Future<void> _submit() async {
+    if (_submitting || _picking || _saving) return;
+    FocusScope.of(context).unfocus();
     if (_contentController.text.trim().isEmpty && _files.isEmpty) {
       setState(() => _error = '请填写一句话或至少选择一张照片');
       return;
@@ -241,7 +255,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
           wallLabel: _wallController.text,
           stageName: _stageController.text,
           visibility: visibility,
-          files: _files,
+          files: List.unmodifiable(_files),
           existingClientOpId: _clientOpId,
         );
 
@@ -277,13 +291,16 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
   @override
   Widget build(BuildContext context) {
     final activeProject = ref.watch(projectControllerProvider).activeProject;
+    final issues = ref.watch(
+      recordControllerProvider.select((s) => s.draftIssues.length),
+    );
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
     return PopScope(
-      canPop: !_submitting && !_saving && !_saveFailed,
+      canPop: !_submitting && !_picking && !_saving && !_saveFailed,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || _submitting) return;
+        if (didPop || _submitting || _picking) return;
         if (_saveFailed) {
           final discard = await showDialog<bool>(
             context: context,
@@ -322,7 +339,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
           actions: [
             if (_contentController.text.isNotEmpty || _files.isNotEmpty)
               TextButton(
-                onPressed: _submitting ? null : _clearDraft,
+                onPressed: _submitting || _picking ? null : _clearDraft,
                 child: const Text('清空草稿'),
               ),
           ],
@@ -334,6 +351,11 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (issues > 0)
+                    Text(
+                      '有 $issues 条异常草稿已单独保留，可在记录页查看。',
+                      style: tt.bodyMedium?.copyWith(color: cs.error),
+                    ),
                   if (_saveFailed) ...[
                     Text(
                       '照片或文字未完整保存，请检查本机空间，暂时不要离开。',
@@ -375,27 +397,35 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                     children: [
                       if (_isMobilePlatform) ...[
                         FilledButton.tonalIcon(
-                          onPressed: _submitting ? null : _takePhoto,
+                          onPressed: _submitting || _picking
+                              ? null
+                              : () => _pick(_takePhoto),
                           icon: const Icon(Icons.photo_camera_outlined),
                           label: const Text('拍照'),
                         ),
                         FilledButton.tonalIcon(
-                          onPressed: _submitting ? null : _pickFromGallery,
+                          onPressed: _submitting || _picking
+                              ? null
+                              : () => _pick(_pickFromGallery),
                           icon: const Icon(Icons.photo_library_outlined),
                           label: const Text('从相册选图'),
                         ),
                       ],
                       FilledButton.tonalIcon(
-                        onPressed: _submitting ? null : _pickFiles,
+                        onPressed: _submitting || _picking
+                            ? null
+                            : () => _pick(_pickFiles),
                         icon: const Icon(Icons.attach_file),
                         label: Text(
                           _isMobilePlatform ? '选文件 / PDF' : '选择图片或 PDF',
                         ),
                       ),
                       TextButton.icon(
-                        onPressed: () => setState(
-                          () => _showOptionalMeta = !_showOptionalMeta,
-                        ),
+                        onPressed: _submitting
+                            ? null
+                            : () => setState(
+                                () => _showOptionalMeta = !_showOptionalMeta,
+                              ),
                         icon: Icon(
                           _showOptionalMeta
                               ? Icons.expand_less
@@ -429,6 +459,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                         SizedBox(
                           width: 210,
                           child: TextField(
+                            enabled: !_submitting,
                             controller: _roomController,
                             onChanged: (_) => _saveDraft(),
                             decoration: const InputDecoration(
@@ -441,6 +472,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                         SizedBox(
                           width: 210,
                           child: TextField(
+                            enabled: !_submitting,
                             controller: _wallController,
                             onChanged: (_) => _saveDraft(),
                             decoration: const InputDecoration(
@@ -453,6 +485,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                         SizedBox(
                           width: 210,
                           child: TextField(
+                            enabled: !_submitting,
                             controller: _stageController,
                             onChanged: (_) => _saveDraft(),
                             decoration: const InputDecoration(
@@ -495,7 +528,9 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                   ],
                   const SizedBox(height: 24),
                   FilledButton.icon(
-                    onPressed: _submitting || _saving ? null : _submit,
+                    onPressed: _submitting || _picking || _saving
+                        ? null
+                        : _submit,
                     icon: _submitting
                         ? const SizedBox(
                             width: 18,

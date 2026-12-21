@@ -476,8 +476,26 @@ func TestM3CollaboratorAndGuestStrictIsolation(t *testing.T) {
 	}
 
 	// 6. SSE 实时隔离：业主新建家庭私密记录和物品，工长绝不收到 SSE 事件
-	sseForeman := env.connectSSE(foreman.Token, []string{"records", "items", "transactions"})
+	sseForeman := env.connectSSE(foreman.Token, []string{"records", "items", "transactions", "projects/*"})
 	defer sseForeman.cancel()
+	familyEvents := env.connectSSE(familyAdmin.Token, []string{"projects/*"})
+	defer familyEvents.cancel()
+	resp, _ = env.doJSON(http.MethodPatch, "/api/renovation/v1/projects/"+proj.ID+"/budget", owner.Token, map[string]any{"budgetCapCents": 87654321})
+	if resp.StatusCode != 200 {
+		t.Fatal("budget update failed")
+	}
+	select {
+	case event := <-familyEvents.events:
+		if !strings.Contains(event, proj.ID) || strings.Contains(event, "budgetCap") {
+			t.Fatal("expected project invalidation without budget fields")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing budget invalidation")
+	}
+	resp, projectBody := env.doJSON(http.MethodGet, "/api/collections/projects/records/"+proj.ID, foreman.Token, nil)
+	if resp.StatusCode != 200 || strings.Contains(string(projectBody), "budgetCap") {
+		t.Fatal("native project response should omit private budget fields")
+	}
 	_, _ = env.doJSON(http.MethodPost, "/api/renovation/v1/projects/"+proj.ID+"/records", owner.Token, map[string]any{
 		"content":    "绝密家庭预算讨论 66666",
 		"visibility": "family",

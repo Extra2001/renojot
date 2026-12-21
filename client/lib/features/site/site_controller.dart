@@ -58,8 +58,10 @@ class SiteController extends Notifier<SiteState> {
   @override
   SiteState build() {
     final auth = ref.watch(authControllerProvider);
-    final projectId = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject?.id),
+    final (projectId, _) = ref.watch(
+      projectControllerProvider.select(
+        (s) => (s.activeProject?.id, s.activeProject?.role),
+      ),
     );
     if (!auth.isAuthenticated || projectId == null) {
       return const SiteState();
@@ -70,7 +72,7 @@ class SiteController extends Notifier<SiteState> {
 
   Future<void> refresh({String? projectId, bool silent = false}) async {
     final targetId = projectId ?? state.projectId;
-    if (targetId == null) return;
+    if (targetId == null || state.projectId != targetId) return;
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
     }
@@ -95,6 +97,7 @@ class SiteController extends Notifier<SiteState> {
         clearError: true,
       );
     } on AppError catch (e) {
+      if (state.projectId != targetId) return;
       state = state.copyWith(isLoading: false, errorMessage: e.message);
     }
   }

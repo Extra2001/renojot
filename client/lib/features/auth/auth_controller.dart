@@ -159,11 +159,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> deleteAccount(String password) async {
-    final uid = state.user?.id ?? '';
     await ref.read(opsRepositoryProvider).deleteAccount(password);
-    if (uid.isNotEmpty) {
-      await ref.read(offlineQueueStoreProvider).clearAllForUser(uid);
-    }
     await logout();
   }
 
@@ -172,6 +168,11 @@ class AuthController extends Notifier<AuthState> {
     if (uid.isNotEmpty) {
       await ref.read(offlineQueueStoreProvider).clearAllForUser(uid);
     }
+    await expireSession();
+  }
+
+  // An expired token must never discard unsent work. Only explicit logout clears it.
+  Future<void> expireSession() async {
     await ref.read(authRepositoryProvider).logout();
     state = state.copyWith(
       clearUser: true,

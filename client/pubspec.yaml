@@ -44,6 +44,10 @@ dependencies:
   uuid: ^4.5.1
   intl: ^0.20.2
   cupertino_ui: ^1.1.8
+  sqlite3: ^3.9.3
+  idb_shim: ^2.11.5
+  path_provider: ^2.1.7
+  crypto: ^3.0.8
 
 dev_dependencies:
   flutter_test:

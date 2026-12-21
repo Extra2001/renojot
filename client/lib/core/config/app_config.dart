@@ -48,6 +48,16 @@ class AppConfig {
   }
 
   static String loadBaseUrl(SharedPreferences prefs) {
+    if (kReleaseMode &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android) {
+      final url = resolveDefaultBaseUrl();
+      final uri = Uri.parse(url);
+      if (uri.scheme != 'https' || uri.host.isEmpty) {
+        throw StateError('正式版本需要 HTTPS 服务地址');
+      }
+      return url;
+    }
     final saved = prefs.getString(prefServerUrlKey)?.trim() ?? '';
     if (saved.isNotEmpty) {
       return _normalizeBaseUrl(saved);

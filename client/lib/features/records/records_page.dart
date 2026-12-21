@@ -21,22 +21,33 @@ class RecordsPage extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isMasterDetail = constraints.maxWidth >= 960;
+        void openSite() {
+          Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => const SitePage()));
+        }
 
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              activeProject == null ? '记录' : '记录 · ${activeProject.name}',
+              activeProject == null
+                  ? '记录'
+                  : constraints.maxWidth < 600
+                  ? activeProject.name
+                  : '记录 · ${activeProject.name}',
             ),
             actions: [
-              TextButton.icon(
-                onPressed: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const SitePage()),
-                  );
-                },
-                icon: const Icon(Icons.fact_check_outlined, size: 18),
-                label: const Text('施工与验收'),
-              ),
+              if (constraints.maxWidth < 600)
+                IconButton(
+                  onPressed: openSite,
+                  tooltip: '施工与验收',
+                  icon: const Icon(Icons.fact_check_outlined),
+                )
+              else
+                TextButton.icon(
+                  onPressed: openSite,
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: const Text('施工与验收'),
+                ),
               IconButton(
                 tooltip: '刷新记录',
                 onPressed: () =>
@@ -150,7 +161,7 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
             onChanged: (v) =>
                 ref.read(recordControllerProvider.notifier).setSearchQuery(v),
             decoration: InputDecoration(
-              hintText: '搜索房间、墙面、阶段或内容（如：主卧 北墙 水电）',
+              hintText: '搜索房间、墙面、阶段或内容',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: recState.hasActiveFilters
                   ? IconButton(
@@ -230,6 +241,15 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
             ),
             const SizedBox(height: 12),
           ],
+          if (recState.draftError != null)
+            ListTile(
+              title: Text(recState.draftError!),
+              trailing: TextButton(
+                onPressed: () =>
+                    ref.read(recordControllerProvider.notifier).restoreDrafts(),
+                child: const Text('重试'),
+              ),
+            ),
           if (recState.errorMessage != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -349,9 +369,41 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                           TextButton(
                             onPressed: draft.isRetrying
                                 ? null
-                                : () => ref
-                                      .read(recordControllerProvider.notifier)
-                                      .discardPendingDraft(draft.clientOpId),
+                                : () async {
+                                    final confirmed = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: const Text('放弃这条待发记录？'),
+                                        content: const Text(
+                                          '这条记录和所附照片会从本机删除，无法撤销。',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('保留'),
+                                          ),
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('放弃记录'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmed != true || !context.mounted) {
+                                      return;
+                                    }
+                                    final error = await ref
+                                        .read(recordControllerProvider.notifier)
+                                        .discardPendingDraft(draft.clientOpId);
+                                    if (context.mounted && error != null) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            SnackBar(content: Text(error)),
+                                          );
+                                    }
+                                  },
                             child: const Text('放弃'),
                           ),
                         ],

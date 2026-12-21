@@ -61,8 +61,10 @@ class ProjectState {
 }
 
 class ProjectController extends Notifier<ProjectState> {
+  int _epoch = 0;
   @override
   ProjectState build() {
+    _epoch++;
     final auth = ref.watch(authControllerProvider);
     if (!auth.isAuthenticated || auth.isInitializing) {
       return const ProjectState();
@@ -71,17 +73,22 @@ class ProjectController extends Notifier<ProjectState> {
     return const ProjectState(isLoading: true);
   }
 
-  Future<void> loadProjects({String? preferProjectId}) async {
+  Future<void> loadProjects({
+    String? preferProjectId,
+    bool silent = false,
+  }) async {
+    final token = ++_epoch;
     final user = ref.read(authControllerProvider).user;
     if (user == null) {
       state = const ProjectState();
       return;
     }
-    state = state.copyWith(isLoading: true, clearError: true);
+    if (!silent) state = state.copyWith(isLoading: true, clearError: true);
     try {
       final repo = ref.read(projectRepositoryProvider);
       final prefs = ref.read(sharedPreferencesProvider);
       final list = await repo.listProjects();
+      if (token != _epoch) return;
 
       String? selectedId =
           preferProjectId ??
@@ -102,7 +109,18 @@ class ProjectController extends Notifier<ProjectState> {
         await prefs.remove(AppConfig.lastProjectKeyForUser(user.id));
       }
 
+      if (token != _epoch) return;
+      final old = state.activeProject;
+      final changed =
+          old?.id != selectedId ||
+          old?.role != list.where((p) => p.id == selectedId).firstOrNull?.role;
+      if (changed) ref.read(recordRepositoryProvider).clearFileTokenCache();
       state = state.copyWith(
+        members: changed ? const [] : state.members,
+        invitations: changed ? const [] : state.invitations,
+        revokedNotice: old != null && !list.any((p) => p.id == old.id)
+            ? '你在当前项目的访问权限已变更'
+            : null,
         projects: list,
         activeProjectId: selectedId,
         clearActiveProject: selectedId == null,
@@ -116,22 +134,27 @@ class ProjectController extends Notifier<ProjectState> {
         state = state.copyWith(members: const [], invitations: const []);
       }
     } on AppError catch (e) {
+      if (token != _epoch) return;
       if (e.kind == AppErrorKind.unauthenticated) {
-        await ref.read(authControllerProvider.notifier).logout();
+        await ref.read(authControllerProvider.notifier).expireSession();
         return;
       }
       state = state.copyWith(isLoading: false, errorMessage: e.message);
     } catch (_) {
+      if (token != _epoch) return;
       state = state.copyWith(isLoading: false, errorMessage: '加载项目失败，请稍后重试');
     }
   }
 
   Future<void> selectProject(String projectId) async {
+    final token = ++_epoch;
     final user = ref.read(authControllerProvider).user;
     if (user == null) return;
     final prefs = ref.read(sharedPreferencesProvider);
     await prefs.setString(AppConfig.lastProjectKeyForUser(user.id), projectId);
+    if (token != _epoch) return;
     state = state.copyWith(
+      isLoading: false,
       activeProjectId: projectId,
       members: const [],
       invitations: const [],
@@ -141,6 +164,7 @@ class ProjectController extends Notifier<ProjectState> {
   }
 
   Future<void> loadProjectDetails(String projectId) async {
+    final token = _epoch;
     final project = state.projects.where((p) => p.id == projectId).firstOrNull;
     if (project == null) return;
     final repo = ref.read(projectRepositoryProvider);
@@ -150,13 +174,14 @@ class ProjectController extends Notifier<ProjectState> {
       if (project.isFamilyMember) {
         invitations = await repo.listInvitations(projectId);
       }
-      if (state.activeProjectId != projectId) return;
+      if (token != _epoch || state.activeProjectId != projectId) return;
       state = state.copyWith(
         members: members,
         invitations: invitations,
         clearError: true,
       );
     } on AppError catch (e) {
+      if (token != _epoch || state.activeProjectId != projectId) return;
       if (e.isAccessLost) {
         await handleAccessRevoked();
         return;
@@ -221,9 +246,12 @@ class ProjectController extends Notifier<ProjectState> {
   /// 撤权处理：立即清理受保护文件令牌缓存与订阅，并重新核对可见项目。
   Future<void> handleAccessRevoked() async {
     final recordRepo = ref.read(recordRepositoryProvider);
-    await recordRepo.unsubscribeAll();
+    _epoch++;
     recordRepo.clearFileTokenCache();
-    state = state.copyWith(revokedNotice: '你在当前项目的访问权限已变更，已返回项目列表');
+    state = const ProjectState(
+      isLoading: true,
+      revokedNotice: '你在当前项目的访问权限已变更，已返回项目列表',
+    );
     await loadProjects();
   }
 

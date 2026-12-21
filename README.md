@@ -18,7 +18,7 @@ An open-source, cross-platform home renovation planner for budgeting, shopping, 
 | Go Module | `github.com/Extra2001/renojot/server`（位于 `server/`） |
 | 服务端程序 / 数据目录 | `renojot-server` / `renojot-data` |
 
-## 技术栈与锁定版本（M0 ～ M4）
+## 技术栈与锁定版本（M0 ～ M5）
 
 - **客户端**：Flutter `3.50.3`（stable）、Dart `3.14.3`、官方 Material Design 3（`material_ui`）、`flutter_riverpod 2.6.1`、`go_router 14.8.1`、`pocketbase 0.26.0`
 - **服务端**：Go `1.27.0`、PocketBase Framework `v0.40.6`、内置 SQLite 与受保护本地附件（单二进制，无外部数据库/对象存储/消息队列）
@@ -77,6 +77,18 @@ flutter run --dart-define=API_BASE_URL=http://<你的局域网IP>:8090
 > 服务端地址统一通过构建/运行参数 `--dart-define=API_BASE_URL=...` 配置（Android 模拟器默认 `http://10.0.2.2:8090`），普通业主界面不展示服务器配置或同步技术细节。
 >
 > 仓库中的 `fixtures/purchases.example.csv` 为合成测试样例；真实采购表、原压缩包与家庭数据均保留在仓库外（已加入 `.gitignore`）。
+
+### 3. Android 构建
+
+调试包的 ID 以 `.debug` 结尾，可与正式包共存。只有调试包允许本地 HTTP。正式包要求 HTTPS 和独立签名。将签名配置放到仓库外，用 `RENOJOT_SIGNING_PROPERTIES` 指向该文件的绝对路径，或使用已忽略的 `client/android/key.properties`。配置中须包含 `storeFile`（密钥库绝对路径）、`storePassword`、`keyAlias`、`keyPassword`。妥善保管发布密钥，不要提交配置或密钥库。
+
+```bash
+cd client
+flutter build apk --debug --target-platform android-arm64
+flutter build apk --release --dart-define=API_BASE_URL=https://your-server.example
+```
+
+本机草稿和待发记录按账号、项目隔离。原生端在应用私有目录保存附件原件并用 SQLite 管理引用，Web 使用 IndexedDB。首次读取时迁移旧版本仍保存的内容。主动退出登录会清除全部本机草稿和待发记录，请先完成重发。浏览器清除站点数据或卸载应用也会清除本机副本。
 
 ## 静态检查与自动化测试
 

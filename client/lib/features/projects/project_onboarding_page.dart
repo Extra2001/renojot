@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/auth/confirm_logout.dart';
 import 'package:renojot/features/projects/join_invite_dialog.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 
@@ -44,7 +45,7 @@ class _ProjectOnboardingPageState extends ConsumerState<ProjectOnboardingPage> {
         title: const Text(AppConfig.appNameZh),
         actions: [
           TextButton.icon(
-            onPressed: () => ref.read(authControllerProvider.notifier).logout(),
+            onPressed: () => confirmLogout(context, ref),
             icon: const Icon(Icons.logout),
             label: const Text('退出'),
           ),
@@ -90,6 +91,12 @@ class _ProjectOnboardingPageState extends ConsumerState<ProjectOnboardingPage> {
                       projState.errorMessage!,
                       style: tt.bodyMedium?.copyWith(color: cs.error),
                       textAlign: TextAlign.center,
+                    ),
+                    TextButton(
+                      onPressed: () => ref
+                          .read(projectControllerProvider.notifier)
+                          .loadProjects(),
+                      child: const Text("重新加载项目"),
                     ),
                   ],
                   const SizedBox(height: 24),

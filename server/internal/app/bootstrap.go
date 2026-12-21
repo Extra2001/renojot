@@ -13,8 +13,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-// Version is the M4 server version string reported by /api/renovation/v1/health.
-const Version = "0.4.0-m4"
+// Version is the M5 server version string reported by /api/renovation/v1/health.
+const Version = "0.5.0-m5"
 
 // Register wires all RenoJot hooks and custom routes onto a PocketBase core.App.
 func Register(app core.App) {

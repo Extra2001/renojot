@@ -8,14 +8,49 @@ import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:uuid/uuid.dart';
 
-class ComposeRecordPage extends ConsumerStatefulWidget {
+class ComposeRecordPage extends ConsumerWidget {
   const ComposeRecordPage({super.key});
 
   @override
-  ConsumerState<ComposeRecordPage> createState() => _ComposeRecordPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (pid, ready, error) = ref.watch(
+      recordControllerProvider.select(
+        (s) => (s.projectId, s.draftsReady, s.draftError),
+      ),
+    );
+    if (!ready || pid == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('随手拍')),
+        body: Center(
+          child: error == null
+              ? const CircularProgressIndicator()
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(error),
+                    TextButton(
+                      onPressed: () => ref
+                          .read(recordControllerProvider.notifier)
+                          .restoreDrafts(),
+                      child: const Text('重试'),
+                    ),
+                  ],
+                ),
+        ),
+      );
+    }
+    return _Editor(key: ValueKey(pid), projectId: pid);
+  }
 }
 
-class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
+class _Editor extends ConsumerStatefulWidget {
+  const _Editor({super.key, required this.projectId});
+  final String projectId;
+  @override
+  ConsumerState<_Editor> createState() => _ComposeRecordPageState();
+}
+
+class _ComposeRecordPageState extends ConsumerState<_Editor> {
   static const _uuid = Uuid();
   final _imagePicker = ImagePicker();
 
@@ -27,7 +62,9 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
   late List<PickedAttachment> _files;
   late String _clientOpId;
   bool _submitting = false;
-  bool _submitted = false;
+  bool _saving = false;
+  bool _saveFailed = false;
+  int _revision = 0;
   bool _showOptionalMeta = false;
   String? _error;
 
@@ -67,20 +104,40 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
     super.dispose();
   }
 
+  Future<void> _lastSave = Future.value();
   void _saveDraft() {
-    ref
-        .read(recordControllerProvider.notifier)
-        .updateComposeDraft(
-          ComposeDraft(
-            content: _contentController.text,
-            roomName: _roomController.text,
-            wallLabel: _wallController.text,
-            stageName: _stageController.text,
-            visibility: _shareWithExternal ? 'shared' : 'family',
-            files: List.unmodifiable(_files),
-            clientOpId: _clientOpId,
-          ),
-        );
+    _lastSave = _writeDraft();
+  }
+
+  Future<void> _writeDraft() async {
+    if (!mounted ||
+        widget.projectId != ref.read(recordControllerProvider).projectId) {
+      return;
+    }
+    final rev = ++_revision;
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
+    try {
+      await ref
+          .read(recordControllerProvider.notifier)
+          .updateComposeDraft(
+            ComposeDraft(
+              content: _contentController.text,
+              roomName: _roomController.text,
+              wallLabel: _wallController.text,
+              stageName: _stageController.text,
+              visibility: _shareWithExternal ? 'shared' : 'family',
+              files: List.unmodifiable(_files),
+              clientOpId: _clientOpId,
+            ),
+          );
+    } catch (_) {
+      if (mounted && rev == _revision) setState(() => _saveFailed = true);
+    } finally {
+      if (mounted && rev == _revision) setState(() => _saving = false);
+    }
   }
 
   Future<void> _takePhoto() async {
@@ -88,6 +145,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
       final picked = await _imagePicker.pickImage(source: ImageSource.camera);
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
       setState(() {
         _files.add(
           PickedAttachment(
@@ -100,7 +158,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
       });
       _saveDraft();
     } catch (_) {
-      setState(() => _error = '无法打开相机，请尝试从相册或文件选择');
+      if (mounted) setState(() => _error = '无法打开相机，请尝试从相册或文件选择');
     }
   }
 
@@ -115,13 +173,14 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
           PickedAttachment(name: x.name, bytes: bytes, mimeType: x.mimeType),
         );
       }
+      if (!mounted) return;
       setState(() {
         _files.addAll(additions);
         _error = null;
       });
       _saveDraft();
     } catch (_) {
-      setState(() => _error = '读取相册失败，请改用文件选择');
+      if (mounted) setState(() => _error = '读取相册失败，请改用文件选择');
     }
   }
 
@@ -149,13 +208,14 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
         additions.add(PickedAttachment(name: f.name, bytes: f.bytes!));
       }
       if (additions.isEmpty) return;
+      if (!mounted) return;
       setState(() {
         _files.addAll(additions);
         _error = null;
       });
       _saveDraft();
     } catch (_) {
-      setState(() => _error = '选择文件失败，请重试');
+      if (mounted) setState(() => _error = '选择文件失败，请重试');
     }
   }
 
@@ -189,12 +249,10 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
     setState(() => _submitting = false);
 
     if (result.synced) {
-      _submitted = true;
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已保存')));
+          .showSnackBar(SnackBar(content: Text(result.error ?? '已保存')));
       Navigator.of(context).pop(true);
-    } else if (result.error != null && result.error!.contains('暂存')) {
-      _submitted = true;
+    } else if (result.queued) {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(result.error!)));
       Navigator.of(context).pop(false);
@@ -213,7 +271,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
       _clientOpId = _uuid.v4();
       _error = null;
     });
-    ref.read(recordControllerProvider.notifier).clearComposeDraft();
+    _saveDraft();
   }
 
   @override
@@ -223,14 +281,44 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
     final tt = Theme.of(context).textTheme;
 
     return PopScope(
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop && !_submitting && !_submitted) {
-          _saveDraft();
+      canPop: !_submitting && !_saving && !_saveFailed,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || _submitting) return;
+        if (_saveFailed) {
+          final discard = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('草稿未保存完整'),
+              content: const Text('离开会丢失未保存的内容和照片。'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('继续编辑'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('放弃未保存的修改'),
+                ),
+              ],
+            ),
+          );
+          if (discard == true && mounted && context.mounted) {
+            Navigator.of(context).pop();
+          }
+        } else if (_saving) {
+          final rev = _revision;
+          await _lastSave;
+          if (context.mounted &&
+              rev == _revision &&
+              !_saveFailed &&
+              !_submitting) {
+            Navigator.of(context).pop();
+          }
         }
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('随手拍 · 新增记录'),
+          title: const Text('随手拍'),
           actions: [
             if (_contentController.text.isNotEmpty || _files.isNotEmpty)
               TextButton(
@@ -246,6 +334,16 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  if (_saveFailed) ...[
+                    Text(
+                      '照片或文字未完整保存，请检查本机空间，暂时不要离开。',
+                      style: tt.bodyMedium?.copyWith(color: cs.error),
+                    ),
+                    TextButton(
+                      onPressed: _submitting ? null : _saveDraft,
+                      child: const Text('重新保存草稿'),
+                    ),
+                  ],
                   if (activeProject != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
@@ -259,6 +357,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                       ),
                     ),
                   TextField(
+                    enabled: !_submitting,
                     controller: _contentController,
                     maxLines: 5,
                     minLines: 3,
@@ -396,7 +495,7 @@ class _ComposeRecordPageState extends ConsumerState<ComposeRecordPage> {
                   ],
                   const SizedBox(height: 24),
                   FilledButton.icon(
-                    onPressed: _submitting ? null : _submit,
+                    onPressed: _submitting || _saving ? null : _submit,
                     icon: _submitting
                         ? const SizedBox(
                             width: 18,

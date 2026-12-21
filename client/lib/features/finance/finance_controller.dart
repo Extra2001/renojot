@@ -3,6 +3,7 @@ import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/data/models/m2_models.dart';
 import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
+import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
 import 'package:uuid/uuid.dart';
@@ -90,9 +91,12 @@ class FinanceController extends Notifier<FinanceState> {
   @override
   FinanceState build() {
     final auth = ref.watch(authControllerProvider);
-    final activeProject = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject),
+    ref.watch(
+      projectControllerProvider.select(
+        (s) => (s.activeProject?.id, s.activeProject?.role),
+      ),
     );
+    final activeProject = ref.read(projectControllerProvider).activeProject;
     if (!auth.isAuthenticated ||
         activeProject == null ||
         !activeProject.isFamilyMember) {
@@ -104,7 +108,7 @@ class FinanceController extends Notifier<FinanceState> {
 
   Future<void> refresh({String? projectId, bool silent = false}) async {
     final targetId = projectId ?? state.projectId;
-    if (targetId == null) return;
+    if (targetId == null || state.projectId != targetId) return;
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
     }
@@ -124,6 +128,7 @@ class FinanceController extends Notifier<FinanceState> {
         clearError: true,
       );
     } on AppError catch (e) {
+      if (state.projectId != targetId) return;
       if (e.isAccessLost) {
         state = const FinanceState();
         return;
@@ -200,7 +205,13 @@ class FinanceController extends Notifier<FinanceState> {
     await ref
         .read(financeRepositoryProvider)
         .settleRefund(projectId: projectId, transactionId: transactionId);
-    await refresh(projectId: projectId, silent: true);
+    if (state.projectId != projectId) return;
+    await Future.wait([
+      refresh(projectId: projectId, silent: true),
+      ref
+          .read(itemControllerProvider.notifier)
+          .refresh(projectId: projectId, silent: true),
+    ]);
   }
 
   Future<void> createContract({

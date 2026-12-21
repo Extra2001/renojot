@@ -534,3 +534,35 @@ func TestM2CSVExportFormulaSanitizationAndNonMemberAccessControl(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingPriceDropSettlement(t *testing.T) {
+	env := startTestEnv(t, "")
+	defer env.close()
+	user := env.registerAndLogin("pending@example.test", "Pass123456!", "业主")
+	project, rows := setupExampleCSVProject(t, env, user.Token)
+	base := "/api/renovation/v1/projects/" + project
+	washer := rows["example-001"]
+	request := func(method, path string, data map[string]any) string {
+		t.Helper()
+		r, body := env.doJSON(method, base+path, user.Token, data)
+		if r.StatusCode/100 != 2 {
+			t.Fatalf("%d %s", r.StatusCode, body)
+		}
+		var result struct{ ID string }
+		if err := json.Unmarshal(body, &result); err != nil || result.ID == "" {
+			t.Fatalf("bad response %s", body)
+		}
+		return result.ID
+	}
+	request("PATCH", "/items/"+washer, map[string]any{"confirmedTotalCents": 500000, "expectedRevision": 1})
+	payment := request("POST", "/transactions", map[string]any{"amountCents": 500000, "itemId": washer})
+	refund := request("POST", "/transactions", map[string]any{"amountCents": 20000, "txType": "refund", "refundKind": "price_drop", "status": "pending_refund", "originalTransactionId": payment})
+	assertBudgetYuan(t, "待退", getBudget(t, env, project, user.Token), 5000, 38458, 38159, 299)
+	for range 2 {
+		request("PATCH", "/transactions/"+refund+"/settle", nil)
+		assertBudgetYuan(t, "重复到账", getBudget(t, env, project, user.Token), 4800, 38658, 38159, 499)
+	}
+	keep := request("POST", "/transactions", map[string]any{"amountCents": 10000, "txType": "refund", "refundKind": "price_drop", "status": "pending_refund", "originalTransactionId": payment, "adjustItemConfirmedTotal": false})
+	request("PATCH", "/transactions/"+keep+"/settle", nil)
+	assertBudgetYuan(t, "明确不调价", getBudget(t, env, project, user.Token), 4700, 38758, 38259, 499)
+}

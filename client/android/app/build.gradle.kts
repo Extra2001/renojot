@@ -1,8 +1,21 @@
+import java.util.Properties
+import java.util.Base64
+import java.net.URI
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val signingFile = providers.environmentVariable("RENOJOT_SIGNING_PROPERTIES")
+    .map { file(it) }.getOrElse(rootProject.file("key.properties"))
+val signing = Properties().apply {
+    if (signingFile.isFile) signingFile.inputStream().use { load(it) }
+}
+val releaseUrl = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(",").map { String(Base64.getDecoder().decode(it)) }
+    .lastOrNull { it.startsWith("API_BASE_URL=") }?.substringAfter("=")
 
 android {
     namespace = "com.extra2001.renojot"
@@ -29,11 +42,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = signing.getProperty("storeFile")?.let { file(it) }
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
@@ -47,3 +70,21 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+val validateRelease = tasks.register("validateRenoJotRelease") {
+    doLast {
+        check(listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            .all { !signing.getProperty(it).isNullOrBlank() }) {
+            "Release requires a complete android/key.properties or RENOJOT_SIGNING_PROPERTIES."
+        }
+        check(!signing.getProperty("keyAlias").equals("androiddebugkey", ignoreCase = true)
+            && !file(signing.getProperty("storeFile")).name.equals("debug.keystore", ignoreCase = true)) {
+            "Debug signing keys cannot be used for release."
+        }
+        val uri = releaseUrl?.let { URI(it) }
+        check(uri?.scheme == "https" && !uri.host.isNullOrBlank()) {
+            "Release requires --dart-define=API_BASE_URL=https://..."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(validateRelease) }

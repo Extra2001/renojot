@@ -111,7 +111,6 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
             adjustItemConfirmedTotal:
                 _txType == 'refund' &&
                 _refundKind == 'price_drop' &&
-                _refundStatus == 'settled' &&
                 _adjustItemTotal,
             note: _noteController.text.trim(),
             clientOpId: _clientOpId,
@@ -320,13 +319,13 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                     if (v != null) setState(() => _refundStatus = v);
                   },
                 ),
-                if (_refundKind == 'price_drop' && _refundStatus == 'settled')
+                if (_refundKind == 'price_drop')
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _adjustItemTotal,
                     onChanged: (v) =>
                         setState(() => _adjustItemTotal = v ?? true),
-                    title: const Text('同步调低该物品的最终成交总价'),
+                    title: const Text('退款到账时同步调低物品成交总价'),
                   ),
               ],
               const SizedBox(height: 12),

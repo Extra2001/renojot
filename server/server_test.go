@@ -645,7 +645,7 @@ func TestM1NonMemberIsolationAndRevocation(t *testing.T) {
 	att := rec.Attachments[0]
 
 	// ===== 1. 非成员丙全方位越权测试 =====
-	sseC := env.connectSSE(userC.Token, []string{"records", "records/" + rec.ID, "attachments"})
+	sseC := env.connectSSE(userC.Token, []string{"records", "records/" + rec.ID, "attachments", "access_" + userB.ID + "_" + proj.ID})
 	defer sseC.cancel()
 
 	// 猜 ID 访问自定义路由（错误消息不得泄漏项目名或家庭资料）
@@ -737,7 +737,8 @@ func TestM1NonMemberIsolationAndRevocation(t *testing.T) {
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("user B should download before removal, got %d", r.StatusCode)
 	}
-	sseB := env.connectSSE(userB.Token, []string{"records", "attachments"})
+	topic := "access_" + userB.ID + "_" + proj.ID
+	sseB := env.connectSSE(userB.Token, []string{"records", "attachments", topic})
 	defer sseB.cancel()
 
 	// 家庭管理员乙不能移除自己或他人（非所有者无权移除成员）
@@ -752,6 +753,14 @@ func TestM1NonMemberIsolationAndRevocation(t *testing.T) {
 		t.Fatalf("owner remove member failed (%d): %s", r.StatusCode, string(b))
 	}
 
+	select {
+	case evt := <-sseB.events:
+		if evt != topic+"|{}" {
+			t.Fatalf("unexpected revocation event %s", evt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing access invalidation")
+	}
 	// 撤权后乙旧账号无法读/写/列表
 	r, _ = env.doJSON(http.MethodGet, "/api/renovation/v1/projects/"+proj.ID+"/records", userB.Token, nil)
 	if r.StatusCode != http.StatusNotFound && r.StatusCode != http.StatusForbidden {
@@ -783,6 +792,8 @@ func TestM1NonMemberIsolationAndRevocation(t *testing.T) {
 	select {
 	case evt := <-sseB.events:
 		t.Fatalf("removed user B still received SSE event: %s", evt)
+	case evt := <-sseC.events:
+		t.Fatalf("outsider received revocation event: %s", evt)
 	case <-time.After(350 * time.Millisecond):
 		// 预期：无事件
 	}

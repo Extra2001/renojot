@@ -7,6 +7,7 @@ import (
 	"github.com/Extra2001/renojot/server/internal/authz"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/subscriptions"
 )
 
 type realtimePayload struct {
@@ -17,6 +18,12 @@ type realtimePayload struct {
 // RegisterHooks attaches strict server-side authorization guards to PocketBase realtime SSE
 // and protected attachment file downloads.
 func RegisterHooks(app core.App) {
+	// Deletions include cascade deletes when an owner removes a project.
+	app.OnRecordAfterDeleteSuccess("project_members").BindFunc(func(e *core.RecordEvent) error {
+		RevokeUserSubscriptions(e.App, e.Record.GetString("user"), e.Record.GetString("project"))
+		return e.Next()
+	})
+
 	// 1. SSE 事件分发前再次校验实时数据库成员关系，确保非成员与被移除成员绝不收到项目事件。
 	app.OnRealtimeMessageSend().BindFunc(func(e *core.RealtimeMessageEvent) error {
 		if e.Message == nil {
@@ -36,6 +43,10 @@ func RegisterHooks(app core.App) {
 			return e.Next()
 		}
 
+		// A removed member may only receive an empty invalidation on their own topic.
+		if strings.HasPrefix(e.Message.Name, "access_"+authRec.Id+"_") && string(e.Message.Data) == "{}" {
+			return e.Next()
+		}
 		var payload realtimePayload
 		if err := json.Unmarshal(e.Message.Data, &payload); err != nil || payload.Record == nil {
 			// 非标准记录事件默认不向普通客户端放行
@@ -63,7 +74,7 @@ func RegisterHooks(app core.App) {
 		// 家庭私密业务集合：外部协作者与访客严禁收到任何事件
 		if !membership.IsFamilyMember() {
 			switch colName {
-			case "items", "candidates", "quotes", "handoffs", "record_links", "transactions", "contracts", "changes":
+			case "projects", "items", "candidates", "quotes", "handoffs", "record_links", "transactions", "contracts", "changes":
 				return nil
 			case "records", "stages", "tasks", "inspections", "issues":
 				vis, _ := payload.Record["visibility"].(string)
@@ -156,10 +167,14 @@ func RevokeUserSubscriptions(app core.App, userID string, projectID string) {
 		if authRec == nil || authRec.Id != userID {
 			continue
 		}
+		topic := "access_" + userID + "_" + projectID
+		if client.HasSubscription(topic) {
+			go client.Send(subscriptions.Message{Name: topic, Data: []byte("{}")})
+		}
 		subs := client.Subscriptions()
 		var toUnsub []string
 		for sub := range subs {
-			if projectID == "" || strings.Contains(sub, projectID) {
+			if sub != topic && (projectID == "" || strings.Contains(sub, projectID)) {
 				toUnsub = append(toUnsub, sub)
 			}
 		}

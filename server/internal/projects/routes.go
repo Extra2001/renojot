@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Extra2001/renojot/server/internal/authz"
-	"github.com/Extra2001/renojot/server/internal/realtime"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
@@ -256,9 +255,6 @@ func handleRemoveMember(e *core.RequestEvent) error {
 	if err := e.App.Delete(target); err != nil {
 		return e.InternalServerError("移除成员失败", err)
 	}
-
-	// 立即清理该成员在此项目的实时订阅，后续任何 SSE/文件链接均立即失效。
-	realtime.RevokeUserSubscriptions(e.App, removedUserID, projectID)
 
 	return e.JSON(http.StatusOK, map[string]any{
 		"removedMemberId": memberID,

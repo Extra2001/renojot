@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:renojot/core/export/file_downloader_stub.dart'
+import 'package:renojot/core/export/file_downloader_io.dart'
     if (dart.library.js_interop) 'package:renojot/core/export/file_downloader_web.dart';
 
 /// 触发导出文件保存/下载；Web 端直接触发浏览器文件下载，非 Web 端由平台适配器处理。

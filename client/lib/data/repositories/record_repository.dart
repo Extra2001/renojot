@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:http/http.dart' as http;
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/data/pocketbase/pb_client_factory.dart';
@@ -156,37 +158,66 @@ class RecordRepository {
     String? thumb,
   }) => _holder.buildProtectedFileUrl(attachment, fileToken, thumb: thumb);
 
-  /// 订阅当前项目的实时记录、附件、物品与账本变更，收到事件后通知状态层拉取权威数据。
   Future<RealtimeUnsubscribe> subscribeProjectUpdates({
     required String projectId,
-    required void Function() onChange,
+    required String userId,
+    required void Function(String collection) onChange,
+    required void Function() onRevoked,
+    required void Function(bool) onConnection,
   }) async {
-    Future<RealtimeUnsubscribe> sub(String collection) async {
-      return _holder.client.collection(collection).subscribe('*', (e) {
-        final recProject = e.record?.getStringValue('project') ?? '';
-        if (recProject.isEmpty || recProject == projectId) {
-          onChange();
-        }
-      });
+    const collections = [
+      'projects',
+      'project_members',
+      'records',
+      'attachments',
+      'items',
+      'candidates',
+      'quotes',
+      'handoffs',
+      'record_links',
+      'transactions',
+      'contracts',
+      'changes',
+      'stages',
+      'tasks',
+      'inspections',
+      'issues',
+    ];
+    final pb = _holder.client;
+    final rt = pb.realtime;
+    void disconnected(dynamic _) => onConnection(false);
+    rt.onDisconnect = disconnected;
+    final unsubs = <RealtimeUnsubscribe>[];
+    Future<void> close() async {
+      if (rt.onDisconnect == disconnected) rt.onDisconnect = null;
+      await Future.wait(unsubs.map((fn) => fn()));
     }
 
-    final unsubs = <RealtimeUnsubscribe>[
-      await sub('records'),
-      await sub('attachments'),
-      await sub('items'),
-      await sub('transactions'),
-      await sub('stages'),
-      await sub('tasks'),
-      await sub('inspections'),
-      await sub('issues'),
-    ];
-    return () async {
-      for (final u in unsubs) {
-        try {
-          await u();
-        } catch (_) {}
-      }
-    };
+    try {
+      await Future.wait(
+        [
+          // The SDK iterates its live listener list synchronously. Revocation
+          // disposes the project subscriptions, so wait for dispatch to finish.
+          rt.subscribe(
+            'access_${userId}_$projectId',
+            (_) => scheduleMicrotask(onRevoked),
+          ),
+          rt.subscribe('PB_CONNECT', (_) => onConnection(true)),
+          for (final name in collections)
+            pb.collection(name).subscribe('*', (event) {
+              final record = event.record;
+              final id = name == 'projects'
+                  ? record?.id
+                  : record?.getStringValue('project');
+              if (id == projectId) onChange(name);
+            }),
+        ].map((sub) => sub.then(unsubs.add)),
+      );
+      return close;
+    } catch (_) {
+      await close();
+      rethrow;
+    }
   }
 
   Future<void> unsubscribeAll() async {

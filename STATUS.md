@@ -2,8 +2,24 @@
 
 ## 当前阶段
 
-- **已完成**：**M0（最小可运行工程）、M1（两个人记录同一件事）、M2（第一版采购与记账）、M3（施工验收与外部协作）与 M4（持久离线队列、XLSX 与完整档案导出、公开服务安全/配额/限流、项目与账号生命周期及备份恢复演练）**，M0～M4 已全部验收通过并发布至公开仓库 `Extra2001/renojot`。
+- **M5 稳定性专项**已完成本地开发与下列验证，基线为 `551e46d`，服务端版本为 `0.5.0-m5`。未发布，仍需验证生产配置。
 - **项目命名**：新家记 · RenoJot（GitHub `Extra2001/renojot`，Flutter `renojot`，Android/iOS ID `com.extra2001.renojot`，Go Module `github.com/Extra2001/renojot/server`，服务端程序 `renojot-server`，默认数据目录 `renojot-data`）。
+
+## M5 变动
+
+- 随手拍原件在原生端写入应用私有目录，SQLite 保存引用，Web 使用 IndexedDB。草稿转待发时原子更新记录，按账号与项目隔离。保存失败留在编辑页，读取失败阻止覆盖，旧版本仍保留的数据按需迁移。登录过期保留待发内容，主动退出会提示清理。
+- 迁移 `1766300005` 保存退款调价选择。直接退款和确认到账共用调价逻辑，事务内重复确认只生效一次。旧版待到账的降价退款默认同步调低已知成交价。此前已到账的历史交易未自动改写，需核对当时是否手动调过价格。
+- 补齐项目、成员、候选、报价、交底、关联、合同、变更单的订阅，重连后重新核对权限与数据。预算字段在原生集合及事件中隐藏，家庭客户端从受控接口重新读取。定向撤权通知不含项目数据。
+- [运维脚本](docs/OPS-M4.md) 使用 Python 3.9+ 标准库执行 SQLite 在线备份，保留两个 Shell 入口。强制校验压缩包、数据库、业务行与原始附件。旧包缺清单时拒绝报告成功。
+- Android 调试包采用独立包名，Release 强制提供 HTTPS 地址和独立签名。非 Web 导出使用系统保存对话框。拆分个人中心、账本、记录状态和服务端财务路由，修复窄屏标题截断与账号信息换行。新增 [GitHub Actions 工作流](.github/workflows/checks.yml)，每次推送和拉取请求的验证结果见 [RenoJot checks](https://github.com/Extra2001/renojot/actions/workflows/checks.yml)。
+
+## M5 本地验证（2026-12-21）
+
+- 服务端运行 `gofmt`、`go vet ./...`、`go test ./...`、`go test -race ./...` 和 `go build`，15 组测试通过。5,000 元实付、200 元待退到账后净付 4,800 元，重复确认不再调价，洗衣机无多余尾款。
+- 客户端运行 `dart format lib test`、`flutter analyze`（0 问题）、`flutter test`（13 通过）、`flutter test --platform chrome test/offline_test.dart`（2 通过）。Web、Android arm64 Debug 与临时签名 Release APK 构建通过。`apksigner` 验证签名不同，`aapt` 核对 Release 禁用明文 HTTP，缺少签名配置时 `:app:preReleaseBuild` 按预期失败。
+- Android 17 真机 PKX110 与 Mac Chrome 使用独立家庭账号和隔离服务。验证双向同步、修改预算 52,345 → 63,200 元自动刷新、移除成员时从编辑页退出项目。首次撤权暴露 SDK 监听列表迭代异常，延后清理订阅后重装复验，未再出现该异常。
+- 仅使用合成 PNG（5,310,041 字节）。手机断开本应用的 USB 端口转发，分别提交纯文字和仅图片记录，恢复连接并强停、重启后重发。Chrome 模拟断网，仅图片记录刷新后重发。两份服务端原图均与原件 SHA-256 一致。手机系统文件选择器实存 XLSX 和 ZIP，拉回检查结构与原图。测试包及手机临时文件已清理。
+- `python3 deploy/test_backup.py ./server/renojot-server` 通过。实测 M5 热备和还原核对 19 张表、3 份原件。另用 M4 数据库、付款和附件演练升级至 M5。缺库、缺原件、同长度篡改附件、修改记录、损坏数据库及缺校验文件均未报告成功。
 
 ## 锁定版本与运行环境
 
@@ -15,7 +31,7 @@
 | PocketBase Dart SDK | `0.26.0` | `client/pubspec.lock` |
 | 客户端状态与路由 | `flutter_riverpod 2.6.1`、`go_router 14.8.1`、`material_ui 1.1.0` | `client/pubspec.lock` |
 
-## 已通过的验收项
+## 历史里程碑（以下为原有记录，以 M5 复验为准）
 
 ### M0 ～ M3（已完成并持续全量回归通过）
 - [x] 单仓工程结构、可复现迁移（`1766300001` ～ `1766300004`）、重启持久化、MIT `LICENSE`、隐私与样例隔离（仓库仅保留合成样例 `fixtures/purchases.example.csv`）。
@@ -23,8 +39,8 @@
 - [x] 采购比选、毫米尺寸核对与隐价格交底卡、人民币整数分账本（通过 `docs/03-money.md` 全部自购与全屋合同案例）、施工 8 阶段模板、前置待办（首页最优先 4 条）、房间/墙面/阶段组合检索、双批照片整改复验与合同变更单幂等审批。
 - [x] 外部协作者（工长/设计师）与访客全链路隔离（API、原生集合、受保护附件、导出、SSE、客户端导航与路由均零家庭价格泄漏）。
 
-### M4 公开试用前核心能力（已完成并验收通过）
-- [x] **持久草稿与离线操作队列**：基于已锁定 `shared_preferences` 实现按 `userId` 分隔的 [offline_queue_store.dart](client/lib/data/local/offline_queue_store.dart)（兼容 Web 与移动端，零额外重型存储依赖），自动持久化未提交随手拍草稿与断网待发记录队列（含稳定 `clientOpId` 与附件安全上限保护），页面刷新或重启后自动恢复，支持单条与「全部重发」幂等去重；退出登录或注销账号自动彻底清理本地私有缓存。
+### M4 公开试用前核心能力
+- [x] 草稿与待发队列首版。其附件超限丢失问题已在 M5 修复，旧版已经丢弃的字节无法恢复。
 - [x] **真 XLSX 与完整项目档案（ZIP）导出**：纯 Go 标准库实现 OpenXML `.xlsx` 工作簿（4 张工作表：预算总览、采购清单、账本流水、施工验收与整改，自动防公式注入）与 `.zip` 完整档案（含 `project.xlsx`、`data/snapshot.json`、全部受保护原图/PDF 原始字节与含 SHA-256 校验和的 `manifest.json`）；Web 端支持一键触发浏览器真实文件下载；工长/访客/非成员均禁止导出。
 - [x] **公开服务防护、配额、恢复、注销与运维隔离**：
   - 附件空间配额（`RENOJOT_MAX_PROJECT_STORAGE_MB` / `_BYTES`），超额返回 `413 storage_quota_exceeded`，前端支持查看容量进度条；
@@ -64,7 +80,8 @@ cd client && dart format lib test && flutter analyze && flutter test && flutter 
 
 > 按 `docs/04-plan.md` 约束，未实际构建和运行的平台绝不标为已支持。
 
-- **Android（APK 构建与真机/模拟器运行）**：未验证。本机缺少 Android SDK `cmdline-tools`，需安装后补跑 `flutter build apk` 与真机拍照/同步/离线队列实测。
+- **Android** 已验证一台真机与 Web 协作。未使用第二台手机，未调用真实相机拍摄，未验证拍摄途中系统回收进程、完全离线冷启动和生产 HTTPS 环境。Release 验签使用临时密钥和 `https://renojot.invalid`，不可分发。当前 `file_picker` 仍触发 Flutter 的 Kotlin Gradle 插件兼容性预警。
+- **本机存储** 浏览器清理站点数据、卸载应用或主动退出账号会删除本机草稿和未发内容。重要原图仍应另行备份。
 - **iOS / macOS 原生构建**：未验证。本机缺少完整 Xcode 与 CocoaPods。
 - **Windows / Linux 原生构建**：未验证（当前开发机为 macOS arm64，需在对应系统单独构建并验证登录、文件操作、同步及布局）。
 - **真机邮件发信（SMTP 找回密码）**：当前本地演练未接入外部 SMTP 服务器；接口已预留标准流程与防枚举提示，公网部署前需配置实际 SMTP 并端到端实测发信。
@@ -74,10 +91,9 @@ cd client && dart format lib test && flutter analyze && flutter test && flutter 
 1. **三态可空整数存储**：针对金额（未知 `null` vs 免费 `0`）与毫米尺寸（未知 `null`），数据库以规范整数字符串列存储并在 Go API 层以 JSON `*int64` 传输，避免未填值静默归零。
 2. **家庭专属规则单字段索引（`project_members.familyUser`）**：规避 PocketBase 多行反向关联跨行误匹配，确保底层集合规则、SSE 与受保护文件下载零越权。
 3. **零重型依赖的 OpenXML XLSX 与 SHA-256 完整档案**：服务端仅用 Go 标准库 `archive/zip`、`encoding/xml`、`crypto/sha256` 生成 `.xlsx` 和含完整原图校验清单的 `.zip`，客户端采用 `dart:js_interop` 实现 Web 原生文件下载，继续保持单进程与精简锁文件。
-4. **按账号隔离的跨平台持久草稿与待发队列**：以 `userId` 为命名空间持久化草稿与离线待发记录（含单量/总量字节保护），退出或注销时彻底清理，杜绝同设备串号。
+4. **离线存储** 使用 SQLite 与私有原件文件或 IndexedDB。SharedPreferences 仅作为旧版草稿迁移来源。
 
 ## 下一条任务
 
-- 在具备完整移动/桌面构建环境的机器上补齐 Android / iOS / Windows / macOS 真机构建与同步验证；
-- 公开服务前完成实际域名 HTTPS 证书、SMTP 邮件找回实测与生产主机首次恢复演练；
-- 后续按需规划 M4 之后扩展项（照片标注、视频、系统分享入口、保修提醒等）。
+- 使用正式服务域名、长期签名配置与 SMTP 完成发布前验证，在生产主机做首次隔离恢复演练。
+- 补充真实相机拍照、进程回收和其他原生平台验证。

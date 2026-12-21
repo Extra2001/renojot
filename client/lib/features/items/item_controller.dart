@@ -77,9 +77,12 @@ class ItemController extends Notifier<ItemListState> {
   @override
   ItemListState build() {
     final auth = ref.watch(authControllerProvider);
-    final activeProject = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject),
+    ref.watch(
+      projectControllerProvider.select(
+        (s) => (s.activeProject?.id, s.activeProject?.role),
+      ),
     );
+    final activeProject = ref.read(projectControllerProvider).activeProject;
     if (!auth.isAuthenticated ||
         activeProject == null ||
         !activeProject.isFamilyMember) {
@@ -91,7 +94,7 @@ class ItemController extends Notifier<ItemListState> {
 
   Future<void> refresh({String? projectId, bool silent = false}) async {
     final targetId = projectId ?? state.projectId;
-    if (targetId == null) return;
+    if (targetId == null || state.projectId != targetId) return;
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
     }
@@ -114,6 +117,7 @@ class ItemController extends Notifier<ItemListState> {
         state = state.copyWith(clearSelectedDetail: true);
       }
     } on AppError catch (e) {
+      if (state.projectId != targetId) return;
       if (e.isAccessLost) {
         state = const ItemListState();
         return;

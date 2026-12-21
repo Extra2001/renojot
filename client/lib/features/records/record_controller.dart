@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/data/models/models.dart';
@@ -10,271 +12,153 @@ import 'package:renojot/features/providers.dart';
 import 'package:renojot/features/site/site_controller.dart';
 import 'package:uuid/uuid.dart';
 
-class RecordListState {
-  const RecordListState({
-    this.projectId,
-    this.records = const [],
-    this.pendingDrafts = const [],
-    this.composeDraft = const ComposeDraft(),
-    this.filterAuthorId,
-    this.filterRoom,
-    this.filterWall,
-    this.filterStage,
-    this.searchQuery = '',
-    this.selectedRecordId,
-    this.fileToken,
-    this.isLoading = false,
-    this.isRealtimeConnected = false,
-    this.errorMessage,
-  });
-
-  final String? projectId;
-  final List<SiteRecord> records;
-  final List<PendingRecordDraft> pendingDrafts;
-  final ComposeDraft composeDraft;
-  final String? filterAuthorId;
-  final String? filterRoom;
-  final String? filterWall;
-  final String? filterStage;
-  final String searchQuery;
-  final String? selectedRecordId;
-  final String? fileToken;
-  final bool isLoading;
-  final bool isRealtimeConnected;
-  final String? errorMessage;
-
-  bool get hasActiveFilters =>
-      (filterAuthorId != null && filterAuthorId!.isNotEmpty) ||
-      (filterRoom != null && filterRoom!.isNotEmpty) ||
-      (filterWall != null && filterWall!.isNotEmpty) ||
-      (filterStage != null && filterStage!.isNotEmpty) ||
-      searchQuery.trim().isNotEmpty;
-
-  List<String> get availableRooms {
-    final set = <String>{};
-    for (final r in records) {
-      if (r.roomName.trim().isNotEmpty) set.add(r.roomName.trim());
-    }
-    return set.toList()..sort();
-  }
-
-  List<String> get availableWalls {
-    final set = <String>{};
-    for (final r in records) {
-      if (filterRoom != null &&
-          filterRoom!.isNotEmpty &&
-          r.roomName.trim() != filterRoom) {
-        continue;
-      }
-      if (r.wallLabel.trim().isNotEmpty) set.add(r.wallLabel.trim());
-    }
-    return set.toList()..sort();
-  }
-
-  List<String> get availableStages {
-    final set = <String>{};
-    for (final r in records) {
-      if (r.stageName.trim().isNotEmpty) set.add(r.stageName.trim());
-    }
-    return set.toList()..sort();
-  }
-
-  List<SiteRecord> get visibleRecords {
-    final q = searchQuery.trim().toLowerCase();
-    return records
-        .where((r) {
-          if (filterAuthorId != null &&
-              filterAuthorId!.isNotEmpty &&
-              r.createdBy != filterAuthorId) {
-            return false;
-          }
-          if (filterRoom != null &&
-              filterRoom!.isNotEmpty &&
-              r.roomName.trim() != filterRoom) {
-            return false;
-          }
-          if (filterWall != null &&
-              filterWall!.isNotEmpty &&
-              r.wallLabel.trim() != filterWall) {
-            return false;
-          }
-          if (filterStage != null &&
-              filterStage!.isNotEmpty &&
-              r.stageName.trim() != filterStage) {
-            return false;
-          }
-          if (q.isNotEmpty) {
-            final hay =
-                '${r.content} ${r.roomName} ${r.wallLabel} ${r.stageName} ${r.authorName}'
-                    .toLowerCase();
-            if (!hay.contains(q)) return false;
-          }
-          return true;
-        })
-        .toList(growable: false);
-  }
-
-  List<PendingRecordDraft> get currentProjectPending {
-    if (projectId == null) return const [];
-    return pendingDrafts
-        .where((d) => d.projectId == projectId)
-        .toList(growable: false);
-  }
-
-  SiteRecord? get selectedRecord {
-    final list = visibleRecords;
-    if (list.isEmpty) return null;
-    if (selectedRecordId != null) {
-      for (final r in list) {
-        if (r.id == selectedRecordId) return r;
-      }
-    }
-    return list.first;
-  }
-
-  RecordListState copyWith({
-    String? projectId,
-    bool clearProjectId = false,
-    List<SiteRecord>? records,
-    List<PendingRecordDraft>? pendingDrafts,
-    ComposeDraft? composeDraft,
-    String? filterAuthorId,
-    bool clearFilterAuthor = false,
-    String? filterRoom,
-    bool clearFilterRoom = false,
-    String? filterWall,
-    bool clearFilterWall = false,
-    String? filterStage,
-    bool clearFilterStage = false,
-    String? searchQuery,
-    String? selectedRecordId,
-    bool clearSelectedRecord = false,
-    String? fileToken,
-    bool clearFileToken = false,
-    bool? isLoading,
-    bool? isRealtimeConnected,
-    String? errorMessage,
-    bool clearError = false,
-  }) {
-    return RecordListState(
-      projectId: clearProjectId ? null : (projectId ?? this.projectId),
-      records: records ?? this.records,
-      pendingDrafts: pendingDrafts ?? this.pendingDrafts,
-      composeDraft: composeDraft ?? this.composeDraft,
-      filterAuthorId: clearFilterAuthor
-          ? null
-          : (filterAuthorId ?? this.filterAuthorId),
-      filterRoom: clearFilterRoom ? null : (filterRoom ?? this.filterRoom),
-      filterWall: clearFilterWall ? null : (filterWall ?? this.filterWall),
-      filterStage: clearFilterStage ? null : (filterStage ?? this.filterStage),
-      searchQuery: searchQuery ?? this.searchQuery,
-      selectedRecordId: clearSelectedRecord
-          ? null
-          : (selectedRecordId ?? this.selectedRecordId),
-      fileToken: clearFileToken ? null : (fileToken ?? this.fileToken),
-      isLoading: isLoading ?? this.isLoading,
-      isRealtimeConnected: isRealtimeConnected ?? this.isRealtimeConnected,
-      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
-    );
-  }
-}
+import 'record_list_state.dart';
+export 'record_list_state.dart';
 
 class RecordController extends Notifier<RecordListState> {
   static const _uuid = Uuid();
   RealtimeUnsubscribe? _unsub;
-  bool _refreshQueued = false;
+  int _epoch = 0;
+  Timer? _timer;
+  final _changes = <String>{};
 
   @override
   RecordListState build() {
+    final userId = ref.watch(authControllerProvider.select((s) => s.user?.id));
+    final (pid, _) = ref.watch(
+      projectControllerProvider.select(
+        (s) => (s.activeProject?.id, s.activeProject?.role),
+      ),
+    );
+    final token = ++_epoch;
     ref.onDispose(() {
-      _teardownRealtime();
+      _epoch++;
+      _timer?.cancel();
+      _changes.clear();
+      unawaited(_teardownRealtime());
     });
+    if (userId == null || pid == null) return const RecordListState();
+    Future.microtask(() {
+      if (token != _epoch) return;
+      ref.read(recordRepositoryProvider).clearFileTokenCache();
+      restoreDrafts();
+      refresh(projectId: pid);
+      _connectRealtime(pid, userId, token);
+    });
+    return RecordListState(projectId: pid, draftsReady: false, isLoading: true);
+  }
 
-    final auth = ref.watch(authControllerProvider);
-    final activeProjectId = ref.watch(
-      projectControllerProvider.select((s) => s.activeProject?.id),
-    );
-
-    if (!auth.isAuthenticated || activeProjectId == null) {
-      Future.microtask(_teardownRealtime);
-      return const RecordListState();
+  Future<void> restoreDrafts() async {
+    final uid = ref.read(authControllerProvider).user?.id;
+    final pid = state.projectId;
+    final token = _epoch;
+    if (uid == null || pid == null) return;
+    try {
+      final local = await ref.read(offlineQueueStoreProvider).load(uid, pid);
+      if (token == _epoch) {
+        state = state.copyWith(
+          composeDraft: local.compose,
+          pendingDrafts: local.pending,
+          draftsReady: true,
+        );
+      }
+    } catch (_) {
+      if (token == _epoch) {
+        state = state.copyWith(draftError: '本机草稿或附件读取失败，已停止写入以保护原件。');
+      }
     }
-
-    final userId = auth.user?.id ?? '';
-    final store = ref.read(offlineQueueStoreProvider);
-    final persistedPending = store.loadPendingDrafts(userId);
-    final persistedCompose = store.loadComposeDraft(userId, activeProjectId);
-
-    Future.microtask(() => _switchProject(activeProjectId));
-    return RecordListState(
-      projectId: activeProjectId,
-      pendingDrafts: persistedPending,
-      composeDraft: persistedCompose,
-      isLoading: true,
-    );
   }
 
   Future<void> _teardownRealtime() async {
     final fn = _unsub;
     _unsub = null;
-    if (fn != null) {
-      await fn();
-    }
+    if (fn != null) await fn();
   }
 
-  Future<void> _switchProject(String projectId) async {
-    await _teardownRealtime();
-    ref.read(recordRepositoryProvider).clearFileTokenCache();
-    await refresh(projectId: projectId);
-    await _connectRealtime(projectId);
-  }
-
-  Future<void> _connectRealtime(String projectId) async {
+  Future<void> _connectRealtime(String pid, String uid, int token) async {
     final repo = ref.read(recordRepositoryProvider);
+    void queue(String change) {
+      if (token != _epoch) return;
+      _changes.add(change);
+      if (_timer?.isActive ?? false) return;
+      _timer = Timer(const Duration(milliseconds: 120), () {
+        final batch = Set.of(_changes);
+        _changes.clear();
+        if (token == _epoch) _sync(pid, token, batch);
+      });
+    }
+
     try {
-      _unsub = await repo.subscribeProjectUpdates(
-        projectId: projectId,
-        onChange: () {
-          if (_refreshQueued) return;
-          _refreshQueued = true;
-          Future.delayed(const Duration(milliseconds: 120), () async {
-            _refreshQueued = false;
-            if (state.projectId == projectId) {
-              await refresh(projectId: projectId, silent: true);
-              await ref
-                  .read(siteControllerProvider.notifier)
-                  .refresh(projectId: projectId, silent: true);
-              final isFamily =
-                  ref
-                      .read(projectControllerProvider)
-                      .activeProject
-                      ?.isFamilyMember ??
-                  false;
-              if (isFamily) {
-                await ref
-                    .read(itemControllerProvider.notifier)
-                    .refresh(projectId: projectId, silent: true);
-                await ref
-                    .read(financeControllerProvider.notifier)
-                    .refresh(projectId: projectId, silent: true);
-              }
-            }
-          });
+      final close = await repo.subscribeProjectUpdates(
+        projectId: pid,
+        userId: uid,
+        onChange: queue,
+        onRevoked: () {
+          if (token == _epoch) {
+            ref.read(projectControllerProvider.notifier).handleAccessRevoked();
+          }
+        },
+        onConnection: (connected) {
+          if (token != _epoch) return;
+          state = state.copyWith(isRealtimeConnected: connected);
+          if (connected) queue('all');
         },
       );
-      if (state.projectId == projectId) {
-        state = state.copyWith(isRealtimeConnected: true);
+      if (token != _epoch) {
+        await close();
+        return;
       }
+      _unsub = close;
+      state = state.copyWith(isRealtimeConnected: true);
+      queue('all');
     } catch (_) {
-      if (state.projectId == projectId) {
-        state = state.copyWith(isRealtimeConnected: false);
-      }
+      if (token == _epoch) state = state.copyWith(isRealtimeConnected: false);
     }
+  }
+
+  Future<void> _sync(String pid, int token, Set<String> changes) async {
+    bool needs(Set<String> topics) =>
+        changes.contains('all') || changes.any(topics.contains);
+    if (needs({'projects', 'project_members'})) {
+      await ref
+          .read(projectControllerProvider.notifier)
+          .loadProjects(silent: true);
+    }
+    if (token != _epoch || state.projectId != pid) return;
+    final family =
+        ref.read(projectControllerProvider).activeProject?.isFamilyMember ==
+        true;
+    await Future.wait([
+      if (needs({'records', 'attachments', 'record_links'}))
+        refresh(projectId: pid, silent: true),
+      if (needs({'stages', 'tasks', 'inspections', 'issues'}))
+        ref
+            .read(siteControllerProvider.notifier)
+            .refresh(projectId: pid, silent: true),
+      if (family &&
+          needs({
+            'items',
+            'candidates',
+            'quotes',
+            'handoffs',
+            'record_links',
+            'transactions',
+          }))
+        ref
+            .read(itemControllerProvider.notifier)
+            .refresh(projectId: pid, silent: true),
+      if (family &&
+          needs({'projects', 'items', 'transactions', 'contracts', 'changes'}))
+        ref
+            .read(financeControllerProvider.notifier)
+            .refresh(projectId: pid, silent: true),
+    ]);
   }
 
   Future<void> refresh({String? projectId, bool silent = false}) async {
     final targetId = projectId ?? state.projectId;
-    if (targetId == null) return;
+    final token = _epoch;
+    if (targetId == null || targetId != state.projectId) return;
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
     }
@@ -286,7 +170,7 @@ class RecordController extends Notifier<RecordListState> {
       if (list.any((r) => r.attachments.isNotEmpty)) {
         fileToken = await repo.getProtectedFileToken();
       }
-      if (state.projectId != targetId) return;
+      if (token != _epoch) return;
       state = state.copyWith(
         records: list,
         fileToken: fileToken ?? state.fileToken,
@@ -294,13 +178,12 @@ class RecordController extends Notifier<RecordListState> {
         clearError: true,
       );
     } on AppError catch (e) {
+      if (token != _epoch) return;
       if (e.kind == AppErrorKind.unauthenticated) {
-        await ref.read(authControllerProvider.notifier).logout();
+        await ref.read(authControllerProvider.notifier).expireSession();
         return;
       }
       if (e.isAccessLost) {
-        await _teardownRealtime();
-        state = const RecordListState();
         await ref
             .read(projectControllerProvider.notifier)
             .handleAccessRevoked();
@@ -308,20 +191,20 @@ class RecordController extends Notifier<RecordListState> {
       }
       state = state.copyWith(isLoading: false, errorMessage: e.message);
     } catch (_) {
+      if (token != _epoch) return;
       state = state.copyWith(isLoading: false, errorMessage: '刷新记录失败，请检查网络');
     }
   }
 
   Future<void> reconnectAndSync() async {
-    final targetId = state.projectId;
-    if (targetId == null) return;
-    await ref
-        .read(projectControllerProvider.notifier)
-        .loadProjects(preferProjectId: targetId);
-    await _switchProject(targetId);
-    await ref
-        .read(siteControllerProvider.notifier)
-        .refresh(projectId: targetId, silent: true);
+    final pid = state.projectId;
+    final uid = ref.read(authControllerProvider).user?.id;
+    if (pid == null || uid == null) return;
+    final token = _epoch;
+    await _sync(pid, token, {'all'});
+    if (token == _epoch && _unsub == null) {
+      await _connectRealtime(pid, uid, token);
+    }
   }
 
   void setFilterAuthor(String? authorId) {
@@ -374,33 +257,19 @@ class RecordController extends Notifier<RecordListState> {
     );
   }
 
-  void updateComposeDraft(ComposeDraft draft) {
-    state = state.copyWith(composeDraft: draft);
-    final uid = ref.read(authControllerProvider).user?.id ?? '';
-    final pid = state.projectId ?? '';
-    if (uid.isNotEmpty && pid.isNotEmpty) {
-      ref.read(offlineQueueStoreProvider).saveComposeDraft(uid, pid, draft);
+  Future<void> updateComposeDraft(ComposeDraft draft) async {
+    final pid = state.projectId;
+    final uid = ref.read(authControllerProvider).user?.id;
+    if (pid == null || uid == null || !state.draftsReady) {
+      throw StateError('草稿不可用');
     }
-  }
-
-  void clearComposeDraft() {
-    state = state.copyWith(composeDraft: const ComposeDraft());
-    final uid = ref.read(authControllerProvider).user?.id ?? '';
-    final pid = state.projectId ?? '';
-    if (uid.isNotEmpty && pid.isNotEmpty) {
-      ref.read(offlineQueueStoreProvider).clearComposeDraft(uid, pid);
-    }
-  }
-
-  Future<void> _persistPending(List<PendingRecordDraft> drafts) async {
-    final uid = ref.read(authControllerProvider).user?.id ?? '';
-    if (uid.isNotEmpty) {
-      await ref.read(offlineQueueStoreProvider).savePendingDrafts(uid, drafts);
-    }
+    final token = _epoch;
+    await ref.read(offlineQueueStoreProvider).saveComposeDraft(uid, pid, draft);
+    if (token == _epoch) state = state.copyWith(composeDraft: draft);
   }
 
   /// 提交随手拍记录。网络失败时保留为“未同步”草稿并保留同一 clientOpId，重试后服务端幂等去重仅存一份。
-  Future<({bool synced, String? error})> submitRecord({
+  Future<({bool synced, bool queued, String? error})> submitRecord({
     required String content,
     required String roomName,
     String wallLabel = '',
@@ -410,12 +279,14 @@ class RecordController extends Notifier<RecordListState> {
     String? existingClientOpId,
   }) async {
     final projectId = state.projectId;
-    if (projectId == null) {
-      return (synced: false, error: '请先选择项目');
+    final uid = ref.read(authControllerProvider).user?.id;
+    final token = _epoch;
+    if (projectId == null || uid == null || !state.draftsReady) {
+      return (synced: false, queued: false, error: '请先选择项目');
     }
     final trimmedContent = content.trim();
     if (trimmedContent.isEmpty && files.isEmpty) {
-      return (synced: false, error: '请填写一句话或至少选择一张照片');
+      return (synced: false, queued: false, error: '请填写一句话或至少选择一张照片');
     }
 
     final opId = (existingClientOpId != null && existingClientOpId.isNotEmpty)
@@ -435,18 +306,25 @@ class RecordController extends Notifier<RecordListState> {
             clientOpId: opId,
             files: files,
           );
-      clearComposeDraft();
+      if (token != _epoch) return (synced: true, queued: false, error: null);
+      try {
+        await updateComposeDraft(const ComposeDraft());
+      } catch (_) {
+        return (synced: true, queued: false, error: '已上传，本机草稿清理失败，请勿重复提交');
+      }
+      if (token != _epoch) return (synced: true, queued: false, error: null);
       _upsertRecord(created);
       await refresh(projectId: projectId, silent: true);
-      return (synced: true, error: null);
+      return (synced: true, queued: false, error: null);
     } on AppError catch (e) {
+      if (token != _epoch) {
+        return (synced: false, queued: false, error: '项目已切换');
+      }
       if (e.isAccessLost) {
-        await _teardownRealtime();
-        state = const RecordListState();
         await ref
             .read(projectControllerProvider.notifier)
             .handleAccessRevoked();
-        return (synced: false, error: '你已无权访问该项目');
+        return (synced: false, queued: false, error: '你已无权访问该项目');
       }
       if (e.isNetwork) {
         final pending = PendingRecordDraft(
@@ -461,6 +339,18 @@ class RecordController extends Notifier<RecordListState> {
           createdAt: DateTime.now(),
           errorMessage: e.message,
         );
+        try {
+          await ref.read(offlineQueueStoreProvider).enqueue(uid, pending);
+        } catch (_) {
+          return (
+            synced: false,
+            queued: false,
+            error: '未能保存全部内容，请勿离开。请检查本机空间后重试。',
+          );
+        }
+        if (token != _epoch) {
+          return (synced: false, queued: true, error: '已保存至原项目待发列表');
+        }
         final nextPending = [
           pending,
           ...state.pendingDrafts.where((d) => d.clientOpId != opId),
@@ -469,11 +359,9 @@ class RecordController extends Notifier<RecordListState> {
           pendingDrafts: nextPending,
           composeDraft: const ComposeDraft(),
         );
-        clearComposeDraft();
-        await _persistPending(nextPending);
-        return (synced: false, error: '当前网络不太稳定，已暂存在本机，恢复后可一键重发');
+        return (synced: false, queued: true, error: '当前网络不太稳定，已暂存在本机，恢复后可一键重发');
       }
-      return (synced: false, error: e.message);
+      return (synced: false, queued: false, error: e.message);
     }
   }
 
@@ -483,6 +371,8 @@ class RecordController extends Notifier<RecordListState> {
     );
     if (idx < 0) return null;
     final draft = state.pendingDrafts[idx];
+    if (draft.isRetrying) return '正在重发';
+    final token = _epoch;
 
     state = state.copyWith(
       pendingDrafts: [
@@ -504,17 +394,24 @@ class RecordController extends Notifier<RecordListState> {
             clientOpId: draft.clientOpId,
             files: draft.files,
           );
-      final remaining = state.pendingDrafts
-          .where((d) => d.clientOpId != clientOpId)
-          .toList(growable: false);
-      state = state.copyWith(pendingDrafts: remaining);
-      await _persistPending(remaining);
-      if (state.projectId == draft.projectId) {
+      if (token != _epoch) return null;
+      final error = await discardPendingDraft(clientOpId);
+      if (error != null) {
+        throw AppError(kind: AppErrorKind.unknown, message: '已上传，本机清理失败');
+      }
+      if (token == _epoch) {
         _upsertRecord(created);
         await refresh(projectId: draft.projectId, silent: true);
       }
       return null;
     } on AppError catch (e) {
+      if (token != _epoch) return e.message;
+      if (e.isAccessLost) {
+        await ref
+            .read(projectControllerProvider.notifier)
+            .handleAccessRevoked();
+        return e.message;
+      }
       state = state.copyWith(
         pendingDrafts: [
           for (final d in state.pendingDrafts)
@@ -528,12 +425,26 @@ class RecordController extends Notifier<RecordListState> {
     }
   }
 
-  void discardPendingDraft(String clientOpId) {
-    final remaining = state.pendingDrafts
-        .where((d) => d.clientOpId != clientOpId)
-        .toList(growable: false);
-    state = state.copyWith(pendingDrafts: remaining);
-    _persistPending(remaining);
+  Future<String?> discardPendingDraft(String clientOpId) async {
+    final token = _epoch;
+    final uid = ref.read(authControllerProvider).user?.id;
+    final pid = state.projectId;
+    if (uid == null || pid == null) return '项目已切换';
+    try {
+      await ref
+          .read(offlineQueueStoreProvider)
+          .removePending(uid, pid, clientOpId);
+    } catch (_) {
+      return '本机待发记录删除失败';
+    }
+    if (token == _epoch) {
+      state = state.copyWith(
+        pendingDrafts: state.pendingDrafts
+            .where((d) => d.clientOpId != clientOpId)
+            .toList(),
+      );
+    }
+    return null;
   }
 
   Future<({int succeeded, int failed})> retryAllPendingDrafts() async {
@@ -563,6 +474,7 @@ class RecordController extends Notifier<RecordListState> {
     if (projectId == null) {
       throw const AppError(kind: AppErrorKind.validation, message: '未选择项目');
     }
+    final generation = _epoch;
     final updated = await ref
         .read(recordRepositoryProvider)
         .updateRecord(
@@ -574,7 +486,7 @@ class RecordController extends Notifier<RecordListState> {
           roomName: roomName,
           stageName: stageName,
         );
-    _upsertRecord(updated);
+    if (generation == _epoch) _upsertRecord(updated);
     return updated;
   }
 
@@ -586,6 +498,7 @@ class RecordController extends Notifier<RecordListState> {
     if (projectId == null) {
       throw const AppError(kind: AppErrorKind.validation, message: '未选择项目');
     }
+    final generation = _epoch;
     final updated = await ref
         .read(recordRepositoryProvider)
         .addAttachments(
@@ -597,8 +510,9 @@ class RecordController extends Notifier<RecordListState> {
     final token = await ref
         .read(recordRepositoryProvider)
         .getProtectedFileToken();
+    if (generation != _epoch) return updated;
     state = state.copyWith(fileToken: token);
-    _upsertRecord(updated);
+    if (generation == _epoch) _upsertRecord(updated);
     return updated;
   }
 
@@ -615,6 +529,7 @@ class RecordController extends Notifier<RecordListState> {
   }
 
   void _upsertRecord(SiteRecord record) {
+    if (record.projectId != state.projectId) return;
     final next = [record, ...state.records.where((r) => r.id != record.id)];
     next.sort((a, b) => b.created.compareTo(a.created));
     state = state.copyWith(records: next, selectedRecordId: record.id);

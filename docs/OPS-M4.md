@@ -1,4 +1,4 @@
-# 新家记 · RenoJot 公开试用前运维、安全与演练手册（M4）
+# 新家记 · RenoJot 公开试用前运维、安全与演练手册（M5）
 
 本文档说明将单进程 `renojot-server` 投入家庭长期试用或受控公开试用前的安全配置、数据备份与恢复演练流程。**在完成至少一次完整恢复演练前，不建议接收真实家庭装修资料。**
 
@@ -21,6 +21,8 @@
 
 ### 3.1 执行热备份（SQLite + 受保护本地附件）
 
+两个脚本与同目录的 `snapshot.py` 一起部署。需要 Bash 和带 SQLite 的 Python 3.9+。备份进程须有源目录读写权限，以便 SQLite 管理 WAL 共享内存。只打开现有数据库，使用 SQLite 在线备份接口。缺失或空的主库、数据库错误、缺少业务表、附件缺失或大小不符都会中止。附件复制期间发生并发删除时，需检查源数据后重新备份。
+
 ```bash
 chmod +x deploy/backup.sh deploy/restore-drill.sh
 ./deploy/backup.sh ./server/renojot-data ./backups
@@ -35,10 +37,12 @@ cd server && go build -o renojot-server . && cd ..
 ./deploy/restore-drill.sh ./backups/renojot-backup-<时间戳>.tar.gz ./server/renojot-server
 ```
 
-演练脚本会在 `/tmp/renojot-restore-drill-*` 临时目录验证：
-1. 压缩包 SHA-256 校验一致；
-2. 新版本 `renojot-server` 迁移重放幂等通过、健康检查 `200 OK`；
-3. 数据库与受保护附件均保持可读完整（自动化集成测试 `TestM4BackupRestoreAndUpgradeDrill` 亦已验证原图字节 SHA-256 还原一致）。
+只演练来自可信来源的备份。必须同时保留包内 `manifest.json` 和包旁的 `.sha256`，校验和用于发现损坏，不提供来源认证。M4 旧包没有业务清单，不能直接通过新脚本验收。请在升级前用新脚本重新备份，并用当前版本服务端验证。
+
+1. 核对指定压缩包本身的 SHA-256，在全新临时目录中解包。
+2. 检查主库及可选辅助库的 SQLite 完整性和外键，核对 19 张业务表的行数与内容摘要。按数据库引用逐一检查原始附件的路径、长度、SHA-256。
+3. 用可用的本机端口启动指定服务端，验证健康响应，停止实例并再次核对数据。允许新增字段。若升级会删除原字段或改变已有业务数据，脚本会报告差异，需审核迁移后再决定是否升级。
+4. 可在仓库根目录运行 `python3 deploy/test_backup.py ./server/renojot-server` 验证正常与异常路径。测试仅使用临时合成数据。
 
 ## 4. 升级流程建议
 

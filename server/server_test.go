@@ -12,6 +12,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -906,5 +908,29 @@ func TestM1InvitationRevokeExpireAndConcurrentAccept(t *testing.T) {
 	}
 	if len(members) != 2 {
 		t.Fatalf("expected exactly 2 project members (owner + 1 winner), got %d", len(members))
+	}
+}
+
+func TestWebStaticFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"index.html", "main.dart.js"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("RENOJOT_WEB_DIR", dir)
+	env := startTestEnv(t, "")
+	defer env.close()
+	for path, expected := range map[string]string{"/": "index.html", "/main.dart.js": "main.dart.js"} {
+		resp, body := env.doJSON(http.MethodGet, path, "", nil)
+		if resp.StatusCode != 200 || string(body) != expected {
+			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+	}
+	for _, path := range []string{"/data.db", "/api/missing", "/api/renovation/v1/projects"} {
+		resp, _ := env.doJSON(http.MethodGet, path, "", nil)
+		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
 	}
 }

@@ -1,6 +1,10 @@
 package app
 
 import (
+	"fmt"
+	"io/fs"
+	"os"
+
 	"github.com/Extra2001/renojot/server/internal/export"
 	"github.com/Extra2001/renojot/server/internal/finance"
 	"github.com/Extra2001/renojot/server/internal/items"
@@ -10,6 +14,7 @@ import (
 	"github.com/Extra2001/renojot/server/internal/records"
 	"github.com/Extra2001/renojot/server/internal/site"
 	_ "github.com/Extra2001/renojot/server/migrations"
+	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -29,6 +34,16 @@ func Register(app core.App) {
 		site.RegisterRoutes(se)
 		ops.RegisterRoutes(se)
 		export.RegisterRoutes(se)
+		// 仅为包含 Flutter 构建产物的镜像开放只读静态目录。
+		if dir := os.Getenv("RENOJOT_WEB_DIR"); dir != "" {
+			web := os.DirFS(dir)
+			for _, name := range []string{"index.html", "main.dart.js"} {
+				if info, err := fs.Stat(web, name); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+					return fmt.Errorf("缺少有效的 Web 构建产物 %s", name)
+				}
+			}
+			se.Router.GET("/{path...}", apis.Static(web, false))
+		}
 		return se.Next()
 	})
 }

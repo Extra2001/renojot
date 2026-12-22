@@ -5,6 +5,13 @@
 - **M6 低资源部署** 已完成服务端隔离实测及客户端流式导出，服务端 `0.6.0-m6`。未部署生产，默认项目配额保持不变。
 - **项目命名**：新家记 · RenoJot（GitHub `Extra2001/renojot`，Flutter `renojot`，Android/iOS ID `com.extra2001.renojot`，Go Module `github.com/Extra2001/renojot/server`，服务端程序 `renojot-server`，默认数据目录 `renojot-data`）。
 
+## iLab 部署接入（2026-12-22，仅本地验证）
+
+- 服务端镜像增加可选 `with-web` 构建目标，指定 `--build-context flutterweb=<Flutter Web 构建目录>` 后由同一 Go 进程提供静态资源。默认镜像仍只提供 API。配套配置、发布脚本和恢复说明在 `ilab-deploy` 仓库。
+- `renojot.lab.buaaer.top` 复用网关证书，单容器仅连接网关网络，默认关闭注册。使用独立 SQLite 和原件目录，配额 500 MiB。容器限制为 128 MiB、0.25 核、`GOMEMLIMIT=80MiB` 和 `GOMAXPROCS=1`。
+- 本地通过 gofmt、Go 全量测试、go vet、模块校验、Dart 格式检查、Flutter 分析和 19 项测试，构建 Web 与两种 Linux amd64 镜像。临时证书下验证了 HTTPS 首页、登录、SSE、未授权拒绝、管理入口隔离、上传及归档。Docker 实际限制为 134217728 字节和 250000000 NanoCPUs。
+- 在线快照核对两个数据库、19 张业务表与附件，使用临时密钥加密并恢复。重建后原测试账号可登录，归档内 PNG 逐字节匹配。部署仓库的配置校验和本地模拟网盘备份回归通过。未接触生产、发布镜像或上传到真实网盘。上线前需确认 ACR 仓库、DNS、实际证书、备份凭据、磁盘余量和首位用户的隔离初始化流程。
+
 ## M6 客户端流式导出（2026-12-22）
 
 - 基于 `6460d99`，ZIP 和 XLSX 使用鉴权流式请求，复用 128 KiB 缓冲并保留 22 字节尾部。每次写完再继续读取，支持进度和取消。检查响应状态、类型、可用的长度和当前服务端无注释 ZIP 的首尾标志，失败时中止保存。

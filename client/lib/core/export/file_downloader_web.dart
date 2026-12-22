@@ -1,44 +1,58 @@
 import 'dart:js_interop';
 import 'dart:typed_data';
 
-@JS('Blob')
-extension type _JSBlob._(JSObject _) implements JSObject {
-  external factory _JSBlob(JSArray<JSAny> parts, _BlobPropertyBag options);
+import 'package:renojot/core/errors/app_error.dart';
+import 'package:web/web.dart' as web;
+
+import 'file_downloader.dart';
+
+@JS('window.showSaveFilePicker')
+external JSFunction? get _picker;
+
+@JS('window.showSaveFilePicker')
+external JSPromise<web.FileSystemFileHandle> _choose(JSObject options);
+
+Future<ExportDestination?> openExportDestination(
+  String name,
+  String mime,
+) async {
+  if (!web.window.isSecureContext || _picker == null) {
+    throw const AppError(
+      kind: AppErrorKind.validation,
+      message: '当前浏览器不支持流式保存，请在 HTTPS 下使用桌面版 Chrome 或 Edge',
+    );
+  }
+  final web.FileSystemFileHandle handle;
+  try {
+    handle = await _choose({'suggestedName': name}.jsify()! as JSObject).toDart;
+  } catch (e) {
+    final error = e as JSAny?;
+    if (error != null &&
+        error.isA<web.DOMException>() &&
+        (error as web.DOMException).name == 'AbortError') {
+      return null;
+    }
+    rethrow;
+  }
+  return _WebDocument(await handle.createWritable().toDart);
 }
 
-extension type _BlobPropertyBag._(JSObject _) implements JSObject {
-  external factory _BlobPropertyBag({String type});
-}
+class _WebDocument implements ExportDestination {
+  _WebDocument(this._stream);
+  final web.FileSystemWritableFileStream _stream;
+  @override
+  Future<void> write(Uint8List chunk) async {
+    await _stream.write(chunk.toJS).toDart;
+  }
 
-@JS('URL')
-extension type _JSURL._(JSObject _) implements JSObject {
-  external static String createObjectURL(_JSBlob blob);
-  external static void revokeObjectURL(String url);
-}
+  @override
+  Future<bool> finish() async {
+    await _stream.close().toDart;
+    return true;
+  }
 
-@JS('document.createElement')
-external _JSAnchorElement _createElement(String tag);
-
-extension type _JSAnchorElement._(JSObject _) implements JSObject {
-  external set href(String value);
-  external set download(String value);
-  external void click();
-}
-
-Future<String> saveExportedFileImpl({
-  required String filename,
-  required Uint8List bytes,
-  required String mimeType,
-}) async {
-  final blob = _JSBlob(
-    <JSAny>[bytes.toJS].toJS,
-    _BlobPropertyBag(type: mimeType),
-  );
-  final url = _JSURL.createObjectURL(blob);
-  final anchor = _createElement('a')
-    ..href = url
-    ..download = filename;
-  anchor.click();
-  _JSURL.revokeObjectURL(url);
-  return '已开始下载 $filename';
+  @override
+  Future<void> abort() async {
+    await _stream.abort().toDart;
+  }
 }

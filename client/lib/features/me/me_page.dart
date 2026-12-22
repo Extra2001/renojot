@@ -16,6 +16,7 @@ import 'package:renojot/features/providers.dart';
 import 'package:renojot/features/site/site_controller.dart';
 
 part 'storage_dialogs.dart';
+part 'export_dialog.dart';
 part 'project_dialogs.dart';
 
 class MePage extends ConsumerWidget {
@@ -73,32 +74,19 @@ class MePage extends ConsumerWidget {
 
   Future<void> _exportBinary(
     BuildContext context,
-    WidgetRef ref, {
-    required Future<Uint8List> Function() loader,
-    required String filename,
-    required String mimeType,
-  }) async {
-    try {
-      final bytes = await loader();
-      final msg = await saveExportedFile(
-        filename: filename,
-        bytes: bytes,
-        mimeType: mimeType,
-      );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(msg)));
-      }
-    } on AppError catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('导出文件失败，请稍后重试')));
-      }
+    WidgetRef ref,
+    ProjectSummary project,
+    ProjectExportType type,
+  ) async {
+    final job = ref.read(opsRepositoryProvider).projectExport(project.id, type);
+    final msg = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          _ExportDialog(job: job, filename: '${project.name}-${type.suffix}'),
+    );
+    if (context.mounted && msg != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -409,11 +397,8 @@ class MePage extends ConsumerWidget {
                           onTap: () => _exportBinary(
                             context,
                             ref,
-                            loader: () => ref
-                                .read(opsRepositoryProvider)
-                                .downloadProjectXlsx(activeProject.id),
-                            filename: '${activeProject.name}-完整表格.xlsx',
-                            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            activeProject,
+                            ProjectExportType.workbook,
                           ),
                         ),
                         const Divider(height: 1),
@@ -425,11 +410,8 @@ class MePage extends ConsumerWidget {
                           onTap: () => _exportBinary(
                             context,
                             ref,
-                            loader: () => ref
-                                .read(opsRepositoryProvider)
-                                .downloadProjectArchiveZip(activeProject.id),
-                            filename: '${activeProject.name}-完整档案.zip',
-                            mimeType: 'application/zip',
+                            activeProject,
+                            ProjectExportType.archive,
                           ),
                         ),
                         const Divider(height: 1),

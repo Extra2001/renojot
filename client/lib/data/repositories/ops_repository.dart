@@ -1,8 +1,7 @@
-import 'dart:typed_data';
-
-import 'package:http/http.dart' as http;
-import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/data/pocketbase/pb_client_factory.dart';
+
+import 'project_export.dart';
+export 'project_export.dart';
 
 class ProjectQuota {
   const ProjectQuota({
@@ -162,27 +161,17 @@ class OpsRepository {
     }
   }
 
-  Future<Uint8List> downloadProjectXlsx(String projectId) => _downloadBinary(
-    '/api/renovation/v1/projects/$projectId/export/project.xlsx',
-  );
-
-  Future<Uint8List> downloadProjectArchiveZip(String projectId) =>
-      _downloadBinary(
-        '/api/renovation/v1/projects/$projectId/export/archive.zip',
-      );
-
-  Future<Uint8List> _downloadBinary(String path) async {
-    final uri = Uri.parse('${_holder.baseUrl}$path');
-    final resp = await http.get(
-      uri,
-      headers: {'Authorization': 'Bearer ${_holder.client.authStore.token}'},
+  ProjectExport projectExport(String projectId, ProjectExportType type) {
+    final base = _holder.baseUrl;
+    final token = _holder.client.authStore.token;
+    final uri = Uri.parse(
+      '$base/api/renovation/v1/projects/${Uri.encodeComponent(projectId)}/export/${type.path}',
     );
-    if (resp.statusCode != 200) {
-      throw const AppError(
-        kind: AppErrorKind.unknown,
-        message: '导出文件失败，请确认当前账号拥有家庭成员权限后重试',
-      );
-    }
-    return resp.bodyBytes;
+    return ProjectExport(
+      type,
+      uri,
+      token,
+      () => _holder.baseUrl == base && _holder.client.authStore.token == token,
+    );
   }
 }

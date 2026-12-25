@@ -3,6 +3,13 @@
 ## 当前阶段
 
 - **M6 低资源部署** 已完成服务端隔离实测及客户端流式导出，服务端 `0.7.0-m7`。已部署到 iLab，默认项目配额保持不变。
+
+## v1.2.0 发布（2026-12-26）
+
+- GitHub Release `v1.2.0` 已发布：https://github.com/Extra2001/renojot/releases/tag/v1.2.0 ，包含 `RenoJot-v1.2.0-android.apk`（通用 APK，`versionName=1.2.0`、`versionCode=3`，正式签名证书 `CN=RenoJot Android Release`，SHA-256 `9a1a2f3d0d3d5db8e88feec780916412295ceaeef5d82509ad0f15e54bd6db8a`，接口指向 `https://renojot.lab.buaaer.top`）、`RenoJot-v1.2.0-web.zip`（正式 Web 构建，接口已指向生产地址，SHA-256 `229e5e8c6eb237fa2c0cf603e384b6d4c800536c28901a039a4e987ef8b8ffc1`）和 `SHA256SUMS.txt`。
+- 生产前端使用提交 `b1f91e9` 构建镜像 `registry.cn-beijing.aliyuncs.com/extra2001/renojot:b1f91e9862336f235aa48e45d42e73f73be0b15f` 并部署到 iLab；部署前自动生成 MariaDB、运行时数据与生产 env 备份。上线后 `/api/renovation/v1/health` 返回版本 `0.7.0-m7`、状态 `ok`，https://renojot.lab.buaaer.top/ 与 `/main.dart.js` 返回 200，线上脚本包含「未分房间」等新前端内容。
+- 验证通过：部署脚本执行 Go 模块校验/vet/测试、Flutter analyze/23 项测试与 Web 构建；Android 与 Web 发布产物构建后复核签名（`CN=RenoJot Android Release`）、`aapt2` 版本与通用 ABI（arm64-v8a、armeabi-v7a、x86_64）及 SHA-256。
+- 客户端升级至 `1.2.0+3`，服务端代码未变更，版本保持 `0.7.0-m7`。
 - **项目命名**：新家记 · RenoJot（GitHub `Extra2001/renojot`，Flutter `renojot`，Android/iOS ID `com.extra2001.renojot`，Go Module `github.com/Extra2001/renojot/server`，服务端程序 `renojot-server`，默认数据目录 `renojot-data`）。
 
 ## 施工阶段与待办行重设计（2026-12-26）

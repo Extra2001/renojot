@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/format/time_format.dart';
+import 'package:renojot/core/widgets/horizontal_tag_selector.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
@@ -211,14 +212,13 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
           const SizedBox(height: 10),
           // 房间 / 墙面 / 阶段组合筛选
           if (rooms.isNotEmpty || walls.isNotEmpty || stages.isNotEmpty) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
+            HorizontalTagBar(
               children: [
                 for (final r in rooms)
                   FilterChip(
                     label: Text(r),
                     selected: recState.filterRoom == r,
+                    showCheckmark: false,
                     onSelected: (_) => ref
                         .read(recordControllerProvider.notifier)
                         .setFilterRoom(recState.filterRoom == r ? null : r),
@@ -227,6 +227,7 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                   FilterChip(
                     label: Text(w),
                     selected: recState.filterWall == w,
+                    showCheckmark: false,
                     onSelected: (_) => ref
                         .read(recordControllerProvider.notifier)
                         .setFilterWall(recState.filterWall == w ? null : w),
@@ -235,6 +236,7 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                   FilterChip(
                     label: Text(s),
                     selected: recState.filterStage == s,
+                    showCheckmark: false,
                     onSelected: (_) => ref
                         .read(recordControllerProvider.notifier)
                         .setFilterStage(recState.filterStage == s ? null : s),
@@ -245,28 +247,17 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
           ],
           // 按记录人筛选
           if (widget.members.isNotEmpty) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                FilterChip(
-                  label: const Text('全部成员'),
-                  selected: recState.filterAuthorId == null,
-                  onSelected: (_) => ref
-                      .read(recordControllerProvider.notifier)
-                      .setFilterAuthor(null),
-                ),
+            HorizontalTagSelector<String?>(
+              items: [
+                const TagItem<String?>(null, '全部成员'),
                 for (final m in widget.members)
-                  FilterChip(
-                    label: Text(m.name),
-                    selected: recState.filterAuthorId == m.userId,
-                    onSelected: (_) => ref
-                        .read(recordControllerProvider.notifier)
-                        .setFilterAuthor(
-                          recState.filterAuthorId == m.userId ? null : m.userId,
-                        ),
-                  ),
+                  TagItem<String?>(m.userId, m.name),
               ],
+              selected: recState.filterAuthorId,
+              deselectable: true,
+              onSelected: (v) => ref
+                  .read(recordControllerProvider.notifier)
+                  .setFilterAuthor(v),
             ),
             const SizedBox(height: 12),
           ],

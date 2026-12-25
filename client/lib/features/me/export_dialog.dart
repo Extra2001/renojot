@@ -83,10 +83,15 @@ class _ExportDialogState extends State<_ExportDialog> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _cancel();
       },
-      child: AlertDialog(
-        title: const Text('导出项目文件'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+      child: AppSheetBody(
+        title: '导出项目文件',
+        actions: [
+          TextButton(
+            onPressed: _stopping || _finishing ? null : _cancel,
+            child: const Text('取消'),
+          ),
+        ],
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label),
@@ -94,12 +99,6 @@ class _ExportDialogState extends State<_ExportDialog> {
             LinearProgressIndicator(value: fraction),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: _stopping || _finishing ? null : _cancel,
-            child: const Text('取消'),
-          ),
-        ],
       ),
     );
   }

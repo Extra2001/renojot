@@ -6,6 +6,53 @@ import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/providers.dart';
 
+enum ItemSortMode { progress, amount, name }
+
+extension ItemSortModeLabel on ItemSortMode {
+  String get label {
+    switch (this) {
+      case ItemSortMode.progress:
+        return '按进度';
+      case ItemSortMode.amount:
+        return '按金额';
+      case ItemSortMode.name:
+        return '按名称';
+    }
+  }
+}
+
+const _itemProgressRank = {
+  'researching': 0,
+  'comparing': 1,
+  'decided': 2,
+  'ordered': 3,
+  'delivered': 4,
+  'installed': 5,
+  'accepted': 6,
+};
+
+int _planRank(ProcurementItem item) => item.planStatus == 'cancelled' ? 1 : 0;
+
+int _compareItems(ProcurementItem a, ProcurementItem b, ItemSortMode mode) {
+  final plan = _planRank(a).compareTo(_planRank(b));
+  if (plan != 0) return plan;
+  if (mode == ItemSortMode.progress) {
+    final progress = (_itemProgressRank[a.progress] ?? 99).compareTo(
+      _itemProgressRank[b.progress] ?? 99,
+    );
+    if (progress != 0) return progress;
+  } else if (mode == ItemSortMode.amount) {
+    final amount = (b.rowBudget.expectedTotalCents ?? 0).compareTo(
+      a.rowBudget.expectedTotalCents ?? 0,
+    );
+    if (amount != 0) return amount;
+  } else {
+    final name = a.name.compareTo(b.name);
+    if (name != 0) return name;
+  }
+  return a.name.compareTo(b.name);
+}
+
 class ItemListState {
   const ItemListState({
     this.projectId,
@@ -13,6 +60,7 @@ class ItemListState {
     this.selectedItemId,
     this.selectedDetail,
     this.filterRoom,
+    this.sort = ItemSortMode.progress,
     this.isLoading = false,
     this.isLoadingDetail = false,
     this.errorMessage,
@@ -23,6 +71,7 @@ class ItemListState {
   final String? selectedItemId;
   final ProcurementItem? selectedDetail;
   final String? filterRoom;
+  final ItemSortMode sort;
   final bool isLoading;
   final bool isLoadingDetail;
   final String? errorMessage;
@@ -36,10 +85,14 @@ class ItemListState {
   }
 
   List<ProcurementItem> get visibleItems {
-    if (filterRoom == null || filterRoom!.isEmpty) return items;
-    return items
-        .where((it) => it.roomName.trim() == filterRoom)
-        .toList(growable: false);
+    final filtered = filterRoom == null || filterRoom!.isEmpty
+        ? items
+        : items
+              .where((it) => it.roomName.trim() == filterRoom)
+              .toList(growable: false);
+    final sorted = [...filtered];
+    sorted.sort((a, b) => _compareItems(a, b, sort));
+    return sorted;
   }
 
   ItemListState copyWith({
@@ -51,6 +104,7 @@ class ItemListState {
     bool clearSelectedDetail = false,
     String? filterRoom,
     bool clearFilterRoom = false,
+    ItemSortMode? sort,
     bool? isLoading,
     bool? isLoadingDetail,
     String? errorMessage,
@@ -66,6 +120,7 @@ class ItemListState {
           ? null
           : (selectedDetail ?? this.selectedDetail),
       filterRoom: clearFilterRoom ? null : (filterRoom ?? this.filterRoom),
+      sort: sort ?? this.sort,
       isLoading: isLoading ?? this.isLoading,
       isLoadingDetail: isLoadingDetail ?? this.isLoadingDetail,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
@@ -154,6 +209,10 @@ class ItemController extends Notifier<ItemListState> {
       filterRoom: room,
       clearFilterRoom: room == null || room.isEmpty,
     );
+  }
+
+  void setSort(ItemSortMode sort) {
+    state = state.copyWith(sort: sort);
   }
 
   Future<ProcurementItem> createItem({

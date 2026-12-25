@@ -2,9 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/format/money_format.dart';
-import 'package:renojot/features/finance/add_transaction_dialog.dart';
+import 'package:renojot/features/finance/add_transaction_page.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
-import 'package:renojot/features/items/items_page.dart';
+import 'package:renojot/features/items/create_item_page.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
@@ -237,12 +237,12 @@ class HomePage extends ConsumerWidget {
                     if (isFamily) ...[
                       IconButton.filledTonal(
                         tooltip: '记一笔',
-                        onPressed: () => showAddTransactionDialog(context, ref),
+                        onPressed: () => openAddTransactionPage(context),
                         icon: const Icon(Icons.payments_outlined),
                       ),
                       IconButton.filledTonal(
                         tooltip: '加物品',
-                        onPressed: () => showCreateItemDialog(context, ref),
+                        onPressed: () => openCreateItemPage(context),
                         icon: const Icon(Icons.add_shopping_cart_outlined),
                       ),
                     ],

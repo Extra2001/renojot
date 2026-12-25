@@ -352,22 +352,9 @@ class _CreateInvitationDialogState
     };
 
     if (_generatedCode != null) {
-      return AlertDialog(
-        title: const Text('已生成邀请码'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${roleDisplayName(_role)} · 24 小时内有效，仅可使用一次：',
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
-              SelectableText(_generatedCode!, style: tt.headlineSmall),
-            ],
-          ),
-        ),
+      return AppSheetBody(
+        title: '已生成邀请码',
+        subtitle: '${roleDisplayName(_role)} · 24 小时内有效，仅可使用一次：',
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -385,59 +372,12 @@ class _CreateInvitationDialogState
             label: const Text('复制'),
           ),
         ],
+        child: SelectableText(_generatedCode!, style: tt.headlineSmall),
       );
     }
 
-    return AlertDialog(
-      title: const Text('邀请成员加入项目'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: _role,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '成员角色',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  if (widget.isOwner)
-                    const DropdownMenuItem(
-                      value: 'family_admin',
-                      child: Text('家庭管理员'),
-                    ),
-                  const DropdownMenuItem(
-                    value: 'collaborator',
-                    child: Text('外部协作者'),
-                  ),
-                  const DropdownMenuItem(value: 'guest', child: Text('访客')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _role = v);
-                },
-              ),
-              const SizedBox(height: 10),
-              Text(
-                roleDesc,
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '预算、账本、合同与私密记录仅家人可见。',
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!, style: tt.bodySmall?.copyWith(color: cs.error)),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '邀请成员加入项目',
       actions: [
         TextButton(
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
@@ -448,6 +388,48 @@ class _CreateInvitationDialogState
           child: Text(_loading ? '生成中...' : '生成邀请码'),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _role,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '成员角色',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              if (widget.isOwner)
+                const DropdownMenuItem(
+                  value: 'family_admin',
+                  child: Text('家庭管理员'),
+                ),
+              const DropdownMenuItem(
+                value: 'collaborator',
+                child: Text('外部协作者'),
+              ),
+              const DropdownMenuItem(value: 'guest', child: Text('访客')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _role = v);
+            },
+          ),
+          const SizedBox(height: 10),
+          Text(
+            roleDesc,
+            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '预算、账本、合同与私密记录仅家人可见。',
+            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: tt.bodySmall?.copyWith(color: cs.error)),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -507,22 +489,8 @@ class _RenameProjectDialogState extends ConsumerState<_RenameProjectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('重命名项目'),
-      content: SizedBox(
-        width: 400,
-        child: TextField(
-          controller: _nameCtrl,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: '项目名称',
-            hintText: '例如：幸福里 1202',
-            border: const OutlineInputBorder(),
-            errorText: _error,
-          ),
-          onSubmitted: _busy ? null : (_) => _submit(),
-        ),
-      ),
+    return AppSheetBody(
+      title: '重命名项目',
       actions: [
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
@@ -533,6 +501,17 @@ class _RenameProjectDialogState extends ConsumerState<_RenameProjectDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: TextField(
+        controller: _nameCtrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '项目名称',
+          hintText: '例如：幸福里 1202',
+          border: const OutlineInputBorder(),
+          errorText: _error,
+        ),
+        onSubmitted: _busy ? null : (_) => _submit(),
+      ),
     );
   }
 }

@@ -125,9 +125,8 @@ class _ContractCard extends ConsumerWidget {
                 if (!contract.isCancelled) ...[
                   IconButton(
                     tooltip: '记合同付款',
-                    onPressed: () => showAddTransactionDialog(
+                    onPressed: () => openAddTransactionPage(
                       context,
-                      ref,
                       initialContractId: contract.id,
                       initialCategory: contract.category.isNotEmpty
                           ? contract.category
@@ -137,7 +136,7 @@ class _ContractCard extends ConsumerWidget {
                   ),
                   IconButton(
                     tooltip: '发起变更单',
-                    onPressed: () => showDialog<void>(
+                    onPressed: () => showAppSheet<void>(
                       context: context,
                       builder: (_) => _AddChangeDialog(contract: contract),
                     ),

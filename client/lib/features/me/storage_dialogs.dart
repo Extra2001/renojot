@@ -40,44 +40,40 @@ class _QuotaDialogState extends ConsumerState<_QuotaDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('附件存储容量'),
-      content: SizedBox(
-        width: 380,
-        child: _error != null
-            ? Text(_error!)
-            : _quota == null
-            ? const SizedBox(
-                height: 64,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.projectName,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(value: _quota!.ratio),
-                  const SizedBox(height: 12),
-                  Text(
-                    '已使用：${_formatBytes(_quota!.usedBytes)} / ${_formatBytes(_quota!.limitBytes)}',
-                  ),
-                  const SizedBox(height: 4),
-                  Text('共 ${_quota!.fileCount} 个附件文件'),
-                ],
-              ),
-      ),
+    final tt = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return AppSheetBody(
+      title: '附件存储容量',
+      subtitle: widget.projectName,
       actions: [
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
       ],
+      child: _error != null
+          ? Text(_error!)
+          : _quota == null
+          ? const SizedBox(
+              height: 64,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: _quota!.ratio),
+                const SizedBox(height: 12),
+                Text(
+                  '已使用：${_formatBytes(_quota!.usedBytes)} / ${_formatBytes(_quota!.limitBytes)}',
+                  style: tt.bodyMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '共 ${_quota!.fileCount} 个附件文件',
+                  style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -113,43 +109,42 @@ class _AuditLogsDialogState extends ConsumerState<_AuditLogsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('关键操作记录'),
-      content: SizedBox(
-        width: 460,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
-          ),
-          child: _error != null
-              ? Center(child: Text(_error!))
-              : _items == null
-              ? const Center(child: CircularProgressIndicator())
-              : _items!.isEmpty
-              ? const Center(child: Text('暂无关键操作记录'))
-              : ListView.separated(
-                  itemCount: _items!.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (_, i) {
-                    final log = _items![i];
-                    return ListTile(
-                      dense: true,
-                      title: Text('${log.actorName} · ${log.actionLabel}'),
-                      subtitle: Text(
-                        '${log.detail}\n${formatLocalDateTime(log.created)}',
-                      ),
-                      isThreeLine: true,
-                    );
-                  },
-                ),
-        ),
-      ),
+    final items = _items;
+    return AppSheetBody(
+      title: '关键操作记录',
       actions: [
         FilledButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('关闭'),
         ),
       ],
+      child: _error != null
+          ? Text(_error!)
+          : items == null
+          ? const SizedBox(
+              height: 64,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          : items.isEmpty
+          ? const Text('暂无关键操作记录')
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (int i = 0; i < items.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${items[i].actorName} · ${items[i].actionLabel}',
+                    ),
+                    subtitle: Text(
+                      '${items[i].detail}\n${formatLocalDateTime(items[i].created)}',
+                    ),
+                    isThreeLine: true,
+                  ),
+                ],
+              ],
+            ),
     );
   }
 }

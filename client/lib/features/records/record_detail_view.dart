@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
+import 'package:renojot/core/widgets/app_sheet.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
@@ -91,22 +92,10 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
 
   Future<void> _editContentDialog() async {
     final controller = TextEditingController(text: widget.record.content);
-    final saved = await showDialog<String>(
+    final saved = await showAppSheet<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('编辑记录正文'),
-        content: SingleChildScrollView(
-          child: TextField(
-            controller: controller,
-            maxLines: 6,
-            minLines: 3,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '正文内容',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ),
+      builder: (ctx) => AppSheetBody(
+        title: '编辑记录正文',
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
@@ -117,6 +106,16 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
             child: const Text('保存'),
           ),
         ],
+        child: TextField(
+          controller: controller,
+          maxLines: 6,
+          minLines: 3,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '正文内容',
+            border: OutlineInputBorder(),
+          ),
+        ),
       ),
     );
     controller.dispose();
@@ -158,50 +157,12 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     final wallCtrl = TextEditingController(text: widget.record.wallLabel);
     final stageCtrl = TextEditingController(text: widget.record.stageName);
     final saved =
-        await showDialog<
+        await showAppSheet<
           ({String roomName, String wallLabel, String stageName})
         >(
           context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('编辑房间、墙面与阶段'),
-            content: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TextField(
-                      controller: roomCtrl,
-                      autofocus: true,
-                      decoration: const InputDecoration(
-                        labelText: '房间（选填）',
-                        hintText: '例如：餐厅、主卧',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: wallCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '墙面（选填）',
-                        hintText: '例如：北墙、电视墙',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: stageCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '施工阶段（选填）',
-                        hintText: '例如：水电、防水、定制',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          builder: (ctx) => AppSheetBody(
+            title: '编辑房间、墙面与阶段',
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
@@ -216,6 +177,38 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
                 child: const Text('保存'),
               ),
             ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: roomCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: '房间（选填）',
+                    hintText: '例如：餐厅、主卧',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: wallCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '墙面（选填）',
+                    hintText: '例如：北墙、电视墙',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: stageCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '施工阶段（选填）',
+                    hintText: '例如：水电、防水、定制',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
           ),
         );
     roomCtrl.dispose();
@@ -483,51 +476,45 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
       }
       return;
     }
-    await showDialog<void>(
+    await showAppSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('关联到采购物品'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('关联不会复制照片，也不会记入支出。'),
-                const SizedBox(height: 8),
-                for (final it in items)
-                  ListTile(
-                    title: Text(it.name),
-                    subtitle: it.roomName.isNotEmpty ? Text(it.roomName) : null,
-                    onTap: () async {
-                      await ref
-                          .read(itemControllerProvider.notifier)
-                          .linkRecord(
-                            recordId: widget.record.id,
-                            targetType: 'item',
-                            targetId: it.id,
-                            refreshItemId: it.id,
-                          );
-                      if (ctx.mounted) {
-                        Navigator.of(ctx).pop();
-                      }
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('已关联到「${it.name}」')),
-                        );
-                      }
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
+      builder: (ctx) => AppSheetBody(
+        title: '关联到采购物品',
+        subtitle: '关联不会复制照片，也不会记入支出。',
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('取消'),
           ),
         ],
+        child: Column(
+          children: [
+            for (final it in items)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(it.name),
+                subtitle: it.roomName.isNotEmpty ? Text(it.roomName) : null,
+                onTap: () async {
+                  await ref
+                      .read(itemControllerProvider.notifier)
+                      .linkRecord(
+                        recordId: widget.record.id,
+                        targetType: 'item',
+                        targetId: it.id,
+                        refreshItemId: it.id,
+                      );
+                  if (ctx.mounted) {
+                    Navigator.of(ctx).pop();
+                  }
+                  if (mounted) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text('已关联到「${it.name}」')));
+                  }
+                },
+              ),
+          ],
+        ),
       ),
     );
   }

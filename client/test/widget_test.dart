@@ -309,6 +309,14 @@ void main() {
       expect(tester.takeException(), isNull);
       if (tab == '物品') {
         expect(find.text('加物品'), findsOneWidget);
+        await tester.tap(find.text('洗烘一体机').first);
+        await tester.pumpAndSettle();
+        expect(find.text('候选型号'), findsOneWidget);
+        expect(find.byTooltip('添加型号'), findsOneWidget);
+        expect(find.byTooltip('更多操作'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       } else if (tab == '记录') {
         expect(find.text('随手拍'), findsOneWidget);
       } else if (tab == '账本') {
@@ -361,7 +369,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('状态与价格'), findsOneWidget);
     expect(find.byTooltip('基本信息'), findsOneWidget);
-    expect(find.byTooltip('删除物品'), findsOneWidget);
+    expect(find.text('候选型号'), findsOneWidget);
+    expect(find.byTooltip('添加型号'), findsOneWidget);
+    expect(find.byTooltip('更多操作'), findsOneWidget);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除物品'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('账本'));
@@ -515,6 +530,254 @@ void main() {
     expect(find.text('重新发送'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('施工阶段与待办在窄屏下分层展示并保留编辑删除操作', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      stages: const [
+        SiteStage(
+          id: 's1',
+          name: '原状与拆除',
+          sortOrder: 1,
+          status: 'done',
+          visibility: 'shared',
+          notes: '',
+        ),
+        SiteStage(
+          id: 's2',
+          name: '水电物业垃圾清运与拆改',
+          sortOrder: 2,
+          status: 'pending',
+          visibility: 'shared',
+          notes: '',
+        ),
+      ],
+    );
+    await tester.tap(find.byTooltip('施工与验收'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('原状与拆除'), findsOneWidget);
+    expect(find.text('水电物业垃圾清运与拆改'), findsOneWidget);
+    expect(find.byTooltip('切换阶段状态'), findsNWidgets(2));
+    expect(find.byTooltip('编辑阶段'), findsNWidgets(2));
+    expect(find.byTooltip('删除阶段'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('核对厨房台面高度'), findsOneWidget);
+    expect(find.byTooltip('编辑待办'), findsWidgets);
+    expect(find.byTooltip('删除待办'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('物品列表按房间分组并在组内按进度、金额和名称排序', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      items: [
+        _testItem(
+          id: 'a',
+          name: 'B 客厅灯',
+          roomName: '客厅',
+          progress: 'ordered',
+          expectedCents: 30000,
+        ),
+        _testItem(
+          id: 'b',
+          name: 'A 客厅开关',
+          roomName: '客厅',
+          progress: 'researching',
+          expectedCents: 10000,
+        ),
+        _testItem(
+          id: 'c',
+          name: 'C 阳台洗衣机',
+          roomName: '阳台',
+          progress: 'decided',
+          expectedCents: 20000,
+        ),
+        _testItem(
+          id: 'd',
+          name: '无房间音箱',
+          roomName: '',
+          progress: 'researching',
+          expectedCents: 5000,
+        ),
+      ],
+    );
+    await tester.tap(find.text('物品'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Card), findsNWidgets(3));
+    expect(find.text('未分房间'), findsOneWidget);
+    expect(find.text('2 项'), findsOneWidget);
+    expect(find.byTooltip('排序方式'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('A 客厅开关')).dy <
+          tester.getTopLeft(find.text('B 客厅灯')).dy,
+      isTrue,
+    );
+
+    await tester.tap(find.byTooltip('排序方式'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<ItemSortMode>, '按金额'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('按金额'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('B 客厅灯')).dy <
+          tester.getTopLeft(find.text('A 客厅开关')).dy,
+      isTrue,
+    );
+
+    await tester.tap(find.byTooltip('排序方式'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<ItemSortMode>, '按名称'),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('A 客厅开关')).dy <
+          tester.getTopLeft(find.text('B 客厅灯')).dy,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('账本流水按日期分组并以紧凑行展示', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      transactions: const [
+        LedgerTransaction(
+          id: 'tx1',
+          projectId: 'p1',
+          itemId: '',
+          itemName: '',
+          authorName: 'Extra2001',
+          category: '水电物业垃圾清运',
+          txType: 'expense',
+          paymentStage: 'full',
+          amountCents: 22000,
+          status: 'settled',
+          refundKind: '',
+          originalTransactionId: '',
+          occurredAt: '2026-12-25T10:00:00Z',
+          note: '物业管家',
+        ),
+        LedgerTransaction(
+          id: 'tx2',
+          projectId: 'p1',
+          itemId: 'it1',
+          itemName: '洗烘一体机',
+          authorName: '家人甲',
+          category: '家电',
+          txType: 'expense',
+          paymentStage: 'deposit',
+          amountCents: 50000,
+          status: 'settled',
+          refundKind: '',
+          originalTransactionId: '',
+          occurredAt: '2026-12-25T11:00:00Z',
+          note: '定金',
+        ),
+        LedgerTransaction(
+          id: 'tx3',
+          projectId: 'p1',
+          itemId: 'it1',
+          itemName: '洗烘一体机',
+          authorName: '家人甲',
+          category: '家电',
+          txType: 'refund',
+          paymentStage: 'deposit',
+          amountCents: 10000,
+          status: 'pending_refund',
+          refundKind: 'price_drop',
+          originalTransactionId: 'tx2',
+          occurredAt: '2026-12-23T10:00:00Z',
+          note: '降价待退',
+        ),
+      ],
+    );
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 笔'), findsOneWidget);
+    expect(find.text('物业管家'), findsOneWidget);
+    expect(find.text('全款 · 水电物业垃圾清运'), findsOneWidget);
+    expect(find.byTooltip('冲正流水'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('1 笔'), findsOneWidget);
+    expect(find.text('退款（待退） · 家电'), findsOneWidget);
+    expect(find.byTooltip('冲正退款'), findsOneWidget);
+    expect(find.byTooltip('标记已到账'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+ProcurementItem _testItem({
+  required String id,
+  required String name,
+  required String roomName,
+  required String progress,
+  required int expectedCents,
+}) {
+  return ProcurementItem(
+    id: id,
+    projectId: 'p1',
+    name: name,
+    category: '',
+    roomName: roomName,
+    source: 'self_buy',
+    progress: progress,
+    planStatus: 'active',
+    excludeFromPlan: false,
+    quantity: 1,
+    budgetCents: expectedCents,
+    confirmedTotalCents: null,
+    selectedCandidateId: '',
+    selectionReason: '',
+    notes: '',
+    sourceRowId: id,
+    revision: 1,
+    rowBudget: RowBudgetSummary(
+      itemId: id,
+      netPaidCents: 0,
+      pendingRefundCents: 0,
+      expectedTotalCents: expectedCents,
+      remainingReserveCents: expectedCents,
+      estimateIncomplete: false,
+    ),
+  );
 }
 
 Future<void> _pumpSignedInApp(
@@ -523,6 +786,9 @@ Future<void> _pumpSignedInApp(
   Size size,
   double textScale, {
   String role = 'owner',
+  List<ProcurementItem>? items,
+  List<LedgerTransaction>? transactions,
+  List<SiteStage>? stages,
 }) async {
   const user = UserProfile(id: 'u1', email: 'jia@example.test', name: '家人甲');
   final project = ProjectSummary(
@@ -687,6 +953,8 @@ Future<void> _pumpSignedInApp(
     ),
   ];
 
+  final effectiveItems = items ?? const <ProcurementItem>[sampleItem];
+
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -727,45 +995,52 @@ Future<void> _pumpSignedInApp(
         ),
         itemControllerProvider.overrideWith(
           () => _FakeItemController(
-            const ItemListState(
+            ItemListState(
               projectId: 'p1',
-              items: [sampleItem],
-              selectedItemId: 'it1',
-              selectedDetail: sampleItem,
+              items: effectiveItems,
+              selectedItemId: effectiveItems.isEmpty
+                  ? null
+                  : effectiveItems.first.id,
+              selectedDetail: effectiveItems.isEmpty
+                  ? null
+                  : effectiveItems.first,
             ),
           ),
         ),
         financeControllerProvider.overrideWith(
           () => _FakeFinanceController(
-            const FinanceState(
+            FinanceState(
               projectId: 'p1',
               budget: budget,
-              contracts: [sampleContract],
-              transactions: [
-                LedgerTransaction(
-                  id: 'tx1',
-                  projectId: 'p1',
-                  itemId: 'it1',
-                  itemName: '洗烘一体机',
-                  authorName: '家人甲',
-                  category: '家电',
-                  txType: 'expense',
-                  paymentStage: 'deposit',
-                  amountCents: 50000,
-                  status: 'settled',
-                  refundKind: '',
-                  originalTransactionId: '',
-                  occurredAt: '2026-12-21T10:00:00Z',
-                  note: '定金',
-                ),
-              ],
+              contracts: const [sampleContract],
+              transactions:
+                  transactions ??
+                  const [
+                    LedgerTransaction(
+                      id: 'tx1',
+                      projectId: 'p1',
+                      itemId: 'it1',
+                      itemName: '洗烘一体机',
+                      authorName: '家人甲',
+                      category: '家电',
+                      txType: 'expense',
+                      paymentStage: 'deposit',
+                      amountCents: 50000,
+                      status: 'settled',
+                      refundKind: '',
+                      originalTransactionId: '',
+                      occurredAt: '2026-12-21T10:00:00Z',
+                      note: '定金',
+                    ),
+                  ],
             ),
           ),
         ),
         siteControllerProvider.overrideWith(
           () => _FakeSiteController(
-            const SiteState(
+            SiteState(
               projectId: 'p1',
+              stages: stages ?? const [],
               tasks: sampleTasks,
               unresolvedIssueCount: 1,
             ),

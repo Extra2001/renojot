@@ -3,11 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
+import 'package:renojot/core/widgets/app_sheet.dart';
+import 'package:renojot/core/widgets/horizontal_tag_selector.dart';
 import 'package:renojot/data/models/m3_models.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/site/site_controller.dart';
+import 'package:renojot/features/site/site_form_pages.dart';
 
 class SitePage extends ConsumerStatefulWidget {
   const SitePage({super.key, this.initialTab = 0});
@@ -33,19 +36,10 @@ class _SitePageState extends ConsumerState<SitePage> {
           .read(siteControllerProvider.notifier)
           .exportStageReportCsv();
       if (!mounted) return;
-      await showDialog<void>(
+      await showAppSheet<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('阶段施工报告（CSV）'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: SelectableText(
-                csv,
-                style: Theme.of(ctx).textTheme.bodySmall,
-              ),
-            ),
-          ),
+        builder: (ctx) => AppSheetBody(
+          title: '阶段施工报告（CSV）',
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -64,6 +58,7 @@ class _SitePageState extends ConsumerState<SitePage> {
               label: const Text('复制 CSV'),
             ),
           ],
+          child: SelectableText(csv, style: Theme.of(ctx).textTheme.bodySmall),
         ),
       );
     } on AppError catch (e) {
@@ -112,54 +107,19 @@ class _SitePageState extends ConsumerState<SitePage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 48),
               children: [
-                SegmentedButton<int>(
-                  showSelectedIcon: !isNarrow,
-                  segments: isNarrow
-                      ? [
-                          const ButtonSegment(
-                            value: 0,
-                            label: Text('阶段'),
-                            tooltip: '阶段与待办',
-                          ),
-                          const ButtonSegment(
-                            value: 1,
-                            label: Text('验收'),
-                            tooltip: '验收记录',
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            label: Text(
-                              site.unresolvedIssueCount > 0
-                                  ? '整改 ${site.unresolvedIssueCount}'
-                                  : '整改',
-                            ),
-                            tooltip: '整改与复验',
-                          ),
-                        ]
-                      : [
-                          const ButtonSegment(
-                            value: 0,
-                            label: Text('阶段与待办'),
-                            icon: Icon(Icons.checklist_outlined),
-                          ),
-                          const ButtonSegment(
-                            value: 1,
-                            label: Text('验收记录'),
-                            icon: Icon(Icons.fact_check_outlined),
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            label: Text(
-                              site.unresolvedIssueCount > 0
-                                  ? '整改复验（${site.unresolvedIssueCount}）'
-                                  : '整改复验',
-                            ),
-                            icon: const Icon(Icons.build_circle_outlined),
-                          ),
-                        ],
-                  selected: {_tabIndex},
-                  onSelectionChanged: (v) =>
-                      setState(() => _tabIndex = v.first),
+                HorizontalTagSelector<int>(
+                  items: [
+                    const TagItem<int>(0, '阶段'),
+                    const TagItem<int>(1, '验收'),
+                    TagItem<int>(
+                      2,
+                      site.unresolvedIssueCount > 0
+                          ? '整改 ${site.unresolvedIssueCount}'
+                          : '整改',
+                    ),
+                  ],
+                  selected: _tabIndex,
+                  onSelected: (v) => setState(() => _tabIndex = v ?? 0),
                 ),
                 const SizedBox(height: 16),
                 if (site.errorMessage != null) ...[
@@ -267,7 +227,7 @@ class _StagesAndTasksTab extends ConsumerWidget {
             if (isFamily)
               IconButton.filledTonal(
                 tooltip: '新增阶段',
-                onPressed: () => showDialog<void>(
+                onPressed: () => showAppSheet<void>(
                   context: context,
                   builder: (_) => const _AddStageDialog(),
                 ),
@@ -321,75 +281,22 @@ class _StagesAndTasksTab extends ConsumerWidget {
             child: Column(
               children: [
                 for (int i = 0; i < site.stages.length; i++) ...[
-                  if (i > 0) const Divider(height: 1),
-                  ListTile(
-                    leading: CircleAvatar(
-                      radius: 14,
-                      child: Text('${i + 1}', style: tt.labelSmall),
+                  if (i > 0)
+                    const Divider(height: 1, indent: 12, endIndent: 12),
+                  _StageRow(
+                    index: i + 1,
+                    stage: site.stages[i],
+                    isFamily: isFamily,
+                    onStatusChanged: (status) => ref
+                        .read(siteControllerProvider.notifier)
+                        .updateStageStatus(site.stages[i].id, status),
+                    onEdit: () => showAppSheet<void>(
+                      context: context,
+                      builder: (_) => _EditStageDialog(stage: site.stages[i]),
                     ),
-                    title: Text(site.stages[i].name),
-                    subtitle: isFamily
-                        ? Align(
-                            alignment: Alignment.centerLeft,
-                            child: PopupMenuButton<String>(
-                              tooltip: '切换阶段状态',
-                              onSelected: (status) => ref
-                                  .read(siteControllerProvider.notifier)
-                                  .updateStageStatus(site.stages[i].id, status),
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'pending',
-                                  child: Text('待开始'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'in_progress',
-                                  child: Text('进行中'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'done',
-                                  child: Text('已完成'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'skipped',
-                                  child: Text('已跳过'),
-                                ),
-                              ],
-                              child: Chip(
-                                visualDensity: VisualDensity.compact,
-                                label: Text(
-                                  stageStatusLabel(site.stages[i].status),
-                                ),
-                                avatar: const Icon(
-                                  Icons.arrow_drop_down,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                          )
-                        : Text(stageStatusLabel(site.stages[i].status)),
-                    trailing: isFamily
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: '编辑阶段',
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (_) =>
-                                      _EditStageDialog(stage: site.stages[i]),
-                                ),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: '删除阶段',
-                                onPressed: () => ref
-                                    .read(siteControllerProvider.notifier)
-                                    .deleteStage(site.stages[i].id),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ],
-                          )
-                        : null,
+                    onDelete: () => ref
+                        .read(siteControllerProvider.notifier)
+                        .deleteStage(site.stages[i].id),
                   ),
                 ],
               ],
@@ -402,7 +309,7 @@ class _StagesAndTasksTab extends ConsumerWidget {
             if (isFamily)
               IconButton.filledTonal(
                 tooltip: '新增待办',
-                onPressed: () => showDialog<void>(
+                onPressed: () => showAppSheet<void>(
                   context: context,
                   builder: (_) => _AddTaskDialog(stages: site.stages),
                 ),
@@ -426,81 +333,254 @@ class _StagesAndTasksTab extends ConsumerWidget {
             child: Column(
               children: [
                 for (int i = 0; i < site.tasks.length; i++) ...[
-                  if (i > 0) const Divider(height: 1),
-                  ListTile(
-                    leading: Checkbox(
-                      value: site.tasks[i].isDone,
-                      semanticLabel: site.tasks[i].title,
-                      onChanged: isFamily
-                          ? (_) => ref
-                                .read(siteControllerProvider.notifier)
-                                .toggleTask(site.tasks[i])
-                          : null,
+                  if (i > 0)
+                    const Divider(height: 1, indent: 12, endIndent: 12),
+                  _TaskRow(
+                    task: site.tasks[i],
+                    isFamily: isFamily,
+                    onToggle: () => ref
+                        .read(siteControllerProvider.notifier)
+                        .toggleTask(site.tasks[i]),
+                    onEdit: () => showAppSheet<void>(
+                      context: context,
+                      builder: (_) => _EditTaskDialog(
+                        task: site.tasks[i],
+                        stages: site.stages,
+                      ),
                     ),
-                    title: Text(
-                      site.tasks[i].title,
-                      style: site.tasks[i].isDone
-                          ? TextStyle(
-                              decoration: TextDecoration.lineThrough,
-                              color: cs.onSurfaceVariant,
-                            )
-                          : null,
+                    onDelete: () => _confirmAndDelete(
+                      context,
+                      title: '删除这条待办？',
+                      content: '将删除「${site.tasks[i].title}」，不可恢复。',
+                      onDelete: () => ref
+                          .read(siteControllerProvider.notifier)
+                          .deleteTask(site.tasks[i].id),
+                      doneMessage: '已删除待办',
                     ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          [
-                            if (site.tasks[i].stageName.isNotEmpty)
-                              site.tasks[i].stageName,
-                            if (site.tasks[i].dueDate.isNotEmpty)
-                              '截止 ${site.tasks[i].dueDate}',
-                            site.tasks[i].visibility == 'shared'
-                                ? '施工方与访客可见'
-                                : '仅家庭可见',
-                          ].join(' · '),
-                        ),
-                        if (site.tasks[i].notes.isNotEmpty)
-                          Text('备注：${site.tasks[i].notes}'),
-                      ],
-                    ),
-                    trailing: isFamily
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: '编辑待办',
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (_) => _EditTaskDialog(
-                                    task: site.tasks[i],
-                                    stages: site.stages,
-                                  ),
-                                ),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: '删除待办',
-                                onPressed: () => _confirmAndDelete(
-                                  context,
-                                  title: '删除这条待办？',
-                                  content: '将删除「${site.tasks[i].title}」，不可恢复。',
-                                  onDelete: () => ref
-                                      .read(siteControllerProvider.notifier)
-                                      .deleteTask(site.tasks[i].id),
-                                  doneMessage: '已删除待办',
-                                ),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ],
-                          )
-                        : null,
                   ),
                 ],
               ],
             ),
           ),
       ],
+    );
+  }
+}
+
+class _StageRow extends StatelessWidget {
+  const _StageRow({
+    required this.index,
+    required this.stage,
+    required this.isFamily,
+    required this.onStatusChanged,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final int index;
+  final SiteStage stage;
+  final bool isFamily;
+  final ValueChanged<String> onStatusChanged;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final statusLabel = stageStatusLabel(stage.status);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(radius: 14, child: Text('$index', style: tt.labelSmall)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    stage.name,
+                    style: tt.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Row(
+                  children: [
+                    if (isFamily)
+                      PopupMenuButton<String>(
+                        tooltip: '切换阶段状态',
+                        onSelected: onStatusChanged,
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'pending', child: Text('待开始')),
+                          PopupMenuItem(
+                            value: 'in_progress',
+                            child: Text('进行中'),
+                          ),
+                          PopupMenuItem(value: 'done', child: Text('已完成')),
+                          PopupMenuItem(value: 'skipped', child: Text('已跳过')),
+                        ],
+                        child: Chip(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
+                          labelPadding: const EdgeInsets.only(
+                            left: 4,
+                            right: 2,
+                          ),
+                          label: Text(statusLabel),
+                          avatar: const Icon(Icons.arrow_drop_down, size: 18),
+                        ),
+                      )
+                    else
+                      Text(
+                        statusLabel,
+                        style: tt.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    const Spacer(),
+                    if (isFamily) ...[
+                      _CompactIconButton(
+                        tooltip: '编辑阶段',
+                        icon: Icons.edit_outlined,
+                        onPressed: onEdit,
+                      ),
+                      _CompactIconButton(
+                        tooltip: '删除阶段',
+                        icon: Icons.delete_outline,
+                        onPressed: onDelete,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaskRow extends StatelessWidget {
+  const _TaskRow({
+    required this.task,
+    required this.isFamily,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final SiteTask task;
+  final bool isFamily;
+  final VoidCallback onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final meta = [
+      if (task.stageName.isNotEmpty) task.stageName,
+      if (task.dueDate.isNotEmpty) '截止 ${task.dueDate}',
+      task.visibility == 'shared' ? '施工方与访客可见' : '仅家庭可见',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 6, 8, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Checkbox(
+            value: task.isDone,
+            semanticLabel: task.title,
+            onChanged: isFamily ? (_) => onToggle() : null,
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          task.title,
+                          style: task.isDone
+                              ? TextStyle(
+                                  decoration: TextDecoration.lineThrough,
+                                  color: cs.onSurfaceVariant,
+                                )
+                              : null,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isFamily) ...[
+                        _CompactIconButton(
+                          tooltip: '编辑待办',
+                          icon: Icons.edit_outlined,
+                          onPressed: onEdit,
+                        ),
+                        _CompactIconButton(
+                          tooltip: '删除待办',
+                          icon: Icons.delete_outline,
+                          onPressed: onDelete,
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    meta,
+                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  if (task.notes.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      '备注：${task.notes}',
+                      style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CompactIconButton extends StatelessWidget {
+  const _CompactIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 20),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     );
   }
 }
@@ -525,10 +605,8 @@ class _InspectionsTab extends ConsumerWidget {
             if (isFamily)
               IconButton.filledTonal(
                 tooltip: '新增验收',
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => _AddInspectionDialog(stages: site.stages),
-                ),
+                onPressed: () =>
+                    openAddInspectionPage(context, stages: site.stages),
                 icon: const Icon(Icons.add),
               ),
           ],
@@ -572,12 +650,10 @@ class _InspectionsTab extends ConsumerWidget {
                           if (isFamily && ins.result == 'fail')
                             IconButton(
                               tooltip: '转整改事项',
-                              onPressed: () => showDialog<void>(
-                                context: context,
-                                builder: (_) => _AddIssueDialog(
-                                  fromInspection: ins,
-                                  stages: site.stages,
-                                ),
+                              onPressed: () => openAddIssuePage(
+                                context,
+                                stages: site.stages,
+                                fromInspection: ins,
                               ),
                               icon: Icon(
                                 Icons.report_problem_outlined,
@@ -666,10 +742,7 @@ class _IssuesTab extends ConsumerWidget {
             if (isFamily)
               IconButton.filledTonal(
                 tooltip: '新增整改',
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (_) => _AddIssueDialog(stages: site.stages),
-                ),
+                onPressed: () => openAddIssuePage(context, stages: site.stages),
                 icon: const Icon(Icons.add),
               ),
           ],
@@ -794,7 +867,7 @@ class _IssuesTab extends ConsumerWidget {
                           children: [
                             IconButton(
                               tooltip: '提交整改反馈',
-                              onPressed: () => showDialog<void>(
+                              onPressed: () => showAppSheet<void>(
                                 context: context,
                                 builder: (_) => _SubmitFixDialog(issue: issue),
                               ),
@@ -803,7 +876,7 @@ class _IssuesTab extends ConsumerWidget {
                             if (isFamily && issue.isUnresolved) ...[
                               IconButton.filledTonal(
                                 tooltip: '复验通过',
-                                onPressed: () => showDialog<void>(
+                                onPressed: () => showAppSheet<void>(
                                   context: context,
                                   builder: (_) => _ReinspectDialog(
                                     issue: issue,
@@ -815,7 +888,7 @@ class _IssuesTab extends ConsumerWidget {
                               ),
                               IconButton(
                                 tooltip: '退回重改',
-                                onPressed: () => showDialog<void>(
+                                onPressed: () => showAppSheet<void>(
                                   context: context,
                                   builder: (_) => _ReinspectDialog(
                                     issue: issue,
@@ -827,7 +900,7 @@ class _IssuesTab extends ConsumerWidget {
                               ),
                               IconButton(
                                 tooltip: '带遗留项交付',
-                                onPressed: () => showDialog<void>(
+                                onPressed: () => showAppSheet<void>(
                                   context: context,
                                   builder: (_) => _ReinspectDialog(
                                     issue: issue,
@@ -980,18 +1053,8 @@ class _AddStageDialogState extends ConsumerState<_AddStageDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('新增施工阶段'),
-      content: TextField(
-        controller: _nameCtrl,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: '阶段名称',
-          hintText: '例如：防水闭水、全屋定制',
-          border: const OutlineInputBorder(),
-          errorText: _err,
-        ),
-      ),
+    return AppSheetBody(
+      title: '新增施工阶段',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1002,6 +1065,16 @@ class _AddStageDialogState extends ConsumerState<_AddStageDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: TextField(
+        controller: _nameCtrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '阶段名称',
+          hintText: '例如：防水闭水、全屋定制',
+          border: const OutlineInputBorder(),
+          errorText: _err,
+        ),
+      ),
     );
   }
 }
@@ -1056,17 +1129,8 @@ class _EditStageDialogState extends ConsumerState<_EditStageDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('编辑施工阶段'),
-      content: TextField(
-        controller: _nameCtrl,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: '阶段名称',
-          border: const OutlineInputBorder(),
-          errorText: _err,
-        ),
-      ),
+    return AppSheetBody(
+      title: '编辑施工阶段',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1077,6 +1141,15 @@ class _EditStageDialogState extends ConsumerState<_EditStageDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: TextField(
+        controller: _nameCtrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '阶段名称',
+          border: const OutlineInputBorder(),
+          errorText: _err,
+        ),
+      ),
     );
   }
 }
@@ -1157,85 +1230,8 @@ class _EditTaskDialogState extends ConsumerState<_EditTaskDialog> {
     if (_stageName.isNotEmpty && !stageNames.contains(_stageName)) {
       stageNames.add(_stageName);
     }
-    return AlertDialog(
-      title: const Text('编辑待办'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: '待办事项',
-                  border: const OutlineInputBorder(),
-                  errorText: _err,
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _stageName,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '所属阶段（选填）',
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  const DropdownMenuItem(value: '', child: Text('不限阶段')),
-                  for (final name in stageNames)
-                    DropdownMenuItem(value: name, child: Text(name)),
-                ],
-                onChanged: (v) => setState(() => _stageName = v ?? ''),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<int>(
-                initialValue: _priority,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '优先级',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('紧急')),
-                  DropdownMenuItem(value: 2, child: Text('优先')),
-                  DropdownMenuItem(value: 3, child: Text('普通')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _priority = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _dueCtrl,
-                decoration: const InputDecoration(
-                  labelText: '期望日期（选填）',
-                  hintText: '例如：2026-12-28',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _notesCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '备注（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _shared,
-                onChanged: (v) => setState(() => _shared = v),
-                title: const Text('施工方与访客可见'),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '编辑待办',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1246,6 +1242,77 @@ class _EditTaskDialogState extends ConsumerState<_EditTaskDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _titleCtrl,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: '待办事项',
+              border: const OutlineInputBorder(),
+              errorText: _err,
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _stageName,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '所属阶段（选填）',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('不限阶段')),
+              for (final name in stageNames)
+                DropdownMenuItem(value: name, child: Text(name)),
+            ],
+            onChanged: (v) => setState(() => _stageName = v ?? ''),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: _priority,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '优先级',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 1, child: Text('紧急')),
+              DropdownMenuItem(value: 2, child: Text('优先')),
+              DropdownMenuItem(value: 3, child: Text('普通')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _priority = v);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _dueCtrl,
+            decoration: const InputDecoration(
+              labelText: '期望日期（选填）',
+              hintText: '例如：2026-12-28',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notesCtrl,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: '备注（选填）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _shared,
+            onChanged: (v) => setState(() => _shared = v),
+            title: const Text('施工方与访客可见'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1315,89 +1382,8 @@ class _AddTaskDialogState extends ConsumerState<_AddTaskDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('新增施工待办'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: '待办事项',
-                  hintText: '例如：水电前确认冰箱预留宽度与插座位置',
-                  border: const OutlineInputBorder(),
-                  errorText: _err,
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (widget.stages.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: widget.stages.any((s) => s.name == _stageName)
-                      ? _stageName
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '所属阶段（选填）',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('不限阶段')),
-                    for (final s in widget.stages)
-                      DropdownMenuItem(value: s.name, child: Text(s.name)),
-                  ],
-                  onChanged: (v) => setState(() => _stageName = v ?? ''),
-                ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<int>(
-                initialValue: _priority,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '优先级',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 1, child: Text('紧急')),
-                  DropdownMenuItem(value: 2, child: Text('优先')),
-                  DropdownMenuItem(value: 3, child: Text('普通')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _priority = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _dueCtrl,
-                decoration: const InputDecoration(
-                  labelText: '期望日期（选填）',
-                  hintText: '例如：2026-12-28',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _notesCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '备注（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _shared,
-                onChanged: (v) => setState(() => _shared = v),
-                title: const Text('施工方与访客可见'),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '新增施工待办',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1408,403 +1394,81 @@ class _AddTaskDialogState extends ConsumerState<_AddTaskDialog> {
           child: const Text('保存'),
         ),
       ],
-    );
-  }
-}
-
-class _AddInspectionDialog extends ConsumerStatefulWidget {
-  const _AddInspectionDialog({required this.stages});
-  final List<SiteStage> stages;
-
-  @override
-  ConsumerState<_AddInspectionDialog> createState() =>
-      _AddInspectionDialogState();
-}
-
-class _AddInspectionDialogState extends ConsumerState<_AddInspectionDialog> {
-  final _titleCtrl = TextEditingController();
-  final _roomCtrl = TextEditingController();
-  final _wallCtrl = TextEditingController();
-  final _notesCtrl = TextEditingController();
-  String _stageName = '';
-  String _result = 'pending';
-  String _recordId = '';
-  bool _saving = false;
-  String? _err;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.stages.isNotEmpty) {
-      _stageName = widget.stages.first.name;
-    }
-  }
-
-  @override
-  void dispose() {
-    _titleCtrl.dispose();
-    _roomCtrl.dispose();
-    _wallCtrl.dispose();
-    _notesCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final title = _titleCtrl.text.trim();
-    if (title.isEmpty) {
-      setState(() => _err = '请输入验收项名称');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _err = null;
-    });
-    try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .createInspection(
-            stageName: _stageName,
-            roomName: _roomCtrl.text.trim(),
-            wallLabel: _wallCtrl.text.trim(),
-            title: title,
-            result: _result,
-            recordId: _recordId,
-            notes: _notesCtrl.text.trim(),
-          );
-      if (mounted) Navigator.of(context).pop();
-    } on AppError catch (e) {
-      if (mounted) setState(() => _err = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final records = ref.read(recordControllerProvider).records;
-    return AlertDialog(
-      title: const Text('新增节点验收'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: '验收项',
-                  hintText: '例如：卫生间 48 小时闭水试验',
-                  border: const OutlineInputBorder(),
-                  errorText: _err,
-                ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _titleCtrl,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: '待办事项',
+              hintText: '例如：水电前确认冰箱预留宽度与插座位置',
+              border: const OutlineInputBorder(),
+              errorText: _err,
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (widget.stages.isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: widget.stages.any((s) => s.name == _stageName)
+                  ? _stageName
+                  : '',
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '所属阶段（选填）',
+                border: OutlineInputBorder(),
               ),
-              const SizedBox(height: 12),
-              if (widget.stages.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: widget.stages.any((s) => s.name == _stageName)
-                      ? _stageName
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '施工阶段',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('不限阶段')),
-                    for (final s in widget.stages)
-                      DropdownMenuItem(value: s.name, child: Text(s.name)),
-                  ],
-                  onChanged: (v) => setState(() => _stageName = v ?? ''),
-                ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _result,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: '验收结论',
-                  border: OutlineInputBorder(),
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'pending', child: Text('待确认')),
-                  DropdownMenuItem(value: 'pass', child: Text('通过')),
-                  DropdownMenuItem(value: 'fail', child: Text('不通过')),
-                  DropdownMenuItem(value: 'na', child: Text('不适用')),
-                ],
-                onChanged: (v) {
-                  if (v != null) setState(() => _result = v);
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _roomCtrl,
-                decoration: const InputDecoration(
-                  labelText: '房间（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _wallCtrl,
-                decoration: const InputDecoration(
-                  labelText: '墙面（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (records.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: records.any((r) => r.id == _recordId)
-                      ? _recordId
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '关联现场留证记录（选填）',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('暂不关联')),
-                    for (final r in records.take(20))
-                      DropdownMenuItem(
-                        value: r.id,
-                        child: Text(
-                          r.content.isNotEmpty
-                              ? r.content
-                              : '现场照片（${r.attachments.length} 张）',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _recordId = v ?? ''),
-                ),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('不限阶段')),
+                for (final s in widget.stages)
+                  DropdownMenuItem(value: s.name, child: Text(s.name)),
               ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: _notesCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '验收说明（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
+              onChanged: (v) => setState(() => _stageName = v ?? ''),
+            ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            initialValue: _priority,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '优先级',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 1, child: Text('紧急')),
+              DropdownMenuItem(value: 2, child: Text('优先')),
+              DropdownMenuItem(value: 3, child: Text('普通')),
             ],
+            onChanged: (v) {
+              if (v != null) setState(() => _priority = v);
+            },
           ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: const Text('保存'),
-        ),
-      ],
-    );
-  }
-}
-
-class _AddIssueDialog extends ConsumerStatefulWidget {
-  const _AddIssueDialog({required this.stages, this.fromInspection});
-  final List<SiteStage> stages;
-  final SiteInspection? fromInspection;
-
-  @override
-  ConsumerState<_AddIssueDialog> createState() => _AddIssueDialogState();
-}
-
-class _AddIssueDialogState extends ConsumerState<_AddIssueDialog> {
-  final _titleCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _roomCtrl = TextEditingController();
-  final _wallCtrl = TextEditingController();
-  final _dueCtrl = TextEditingController();
-  String _stageName = '';
-  String _assigneeId = '';
-  String _beforeRecordId = '';
-  bool _saving = false;
-  String? _err;
-
-  @override
-  void initState() {
-    super.initState();
-    final ins = widget.fromInspection;
-    if (ins != null) {
-      _titleCtrl.text = '${ins.title} 整改';
-      _stageName = ins.stageName;
-      _roomCtrl.text = ins.roomName;
-      _wallCtrl.text = ins.wallLabel;
-      _beforeRecordId = ins.recordId;
-    } else if (widget.stages.isNotEmpty) {
-      _stageName = widget.stages.first.name;
-    }
-  }
-
-  @override
-  void dispose() {
-    _titleCtrl.dispose();
-    _descCtrl.dispose();
-    _roomCtrl.dispose();
-    _wallCtrl.dispose();
-    _dueCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    final title = _titleCtrl.text.trim();
-    if (title.isEmpty) {
-      setState(() => _err = '请输入整改标题');
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _err = null;
-    });
-    try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .createIssue(
-            inspectionId: widget.fromInspection?.id ?? '',
-            stageName: _stageName,
-            roomName: _roomCtrl.text.trim(),
-            wallLabel: _wallCtrl.text.trim(),
-            title: title,
-            description: _descCtrl.text.trim(),
-            assigneeId: _assigneeId,
-            dueDate: _dueCtrl.text.trim(),
-            beforeRecordId: _beforeRecordId,
-          );
-      if (mounted) Navigator.of(context).pop();
-    } on AppError catch (e) {
-      if (mounted) setState(() => _err = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final members = ref.read(projectControllerProvider).members;
-    final records = ref.read(recordControllerProvider).records;
-
-    return AlertDialog(
-      title: const Text('新增整改事项'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: '整改事项',
-                  hintText: '例如：主卧北墙冷热水管间距不足需返工',
-                  border: const OutlineInputBorder(),
-                  errorText: _err,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _descCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: '问题描述（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _roomCtrl,
-                decoration: const InputDecoration(
-                  labelText: '房间（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _wallCtrl,
-                decoration: const InputDecoration(
-                  labelText: '墙面（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (members.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: members.any((m) => m.userId == _assigneeId)
-                      ? _assigneeId
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '指派整改人（如工长）',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('暂不指派')),
-                    for (final m in members)
-                      DropdownMenuItem(
-                        value: m.userId,
-                        child: Text('${m.name}（${m.roleLabel}）'),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _assigneeId = v ?? ''),
-                ),
-              if (records.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: records.any((r) => r.id == _beforeRecordId)
-                      ? _beforeRecordId
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '整改前照片记录（选填）',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('暂不关联')),
-                    for (final r in records.take(20))
-                      DropdownMenuItem(
-                        value: r.id,
-                        child: Text(
-                          r.content.isNotEmpty
-                              ? r.content
-                              : '现场照片（${r.attachments.length} 张）',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _beforeRecordId = v ?? ''),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: _dueCtrl,
-                decoration: const InputDecoration(
-                  labelText: '期望完成日期（选填）',
-                  hintText: '例如：2026-12-30',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _dueCtrl,
+            decoration: const InputDecoration(
+              labelText: '期望日期（选填）',
+              hintText: '例如：2026-12-28',
+              border: OutlineInputBorder(),
+            ),
           ),
-        ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notesCtrl,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: '备注（选填）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _shared,
+            onChanged: (v) => setState(() => _shared = v),
+            title: const Text('施工方与访客可见'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: const Text('保存'),
-        ),
-      ],
     );
   }
 }
@@ -1860,57 +1524,9 @@ class _SubmitFixDialogState extends ConsumerState<_SubmitFixDialog> {
   @override
   Widget build(BuildContext context) {
     final records = ref.read(recordControllerProvider).records;
-    return AlertDialog(
-      title: const Text('提交整改反馈'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('整改后照片单独保存，不会覆盖整改前照片。'),
-              const SizedBox(height: 12),
-              if (records.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: records.any((r) => r.id == _afterRecordId)
-                      ? _afterRecordId
-                      : '',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: '选择整改后照片记录',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('暂不关联记录')),
-                    for (final r in records.take(20))
-                      DropdownMenuItem(
-                        value: r.id,
-                        child: Text(
-                          r.content.isNotEmpty
-                              ? r.content
-                              : '现场照片（${r.attachments.length} 张）',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _afterRecordId = v ?? ''),
-                ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _noteCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: '整改说明',
-                  hintText: '例如：已调整管间距并重新打压',
-                  border: const OutlineInputBorder(),
-                  errorText: _err,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '提交整改反馈',
+      subtitle: '整改后照片单独保存，不会覆盖整改前照片。',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1921,6 +1537,47 @@ class _SubmitFixDialogState extends ConsumerState<_SubmitFixDialog> {
           child: const Text('提交待复验'),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (records.isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: records.any((r) => r.id == _afterRecordId)
+                  ? _afterRecordId
+                  : '',
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: '选择整改后照片记录',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('暂不关联记录')),
+                for (final r in records.take(20))
+                  DropdownMenuItem(
+                    value: r.id,
+                    child: Text(
+                      r.content.isNotEmpty
+                          ? r.content
+                          : '现场照片（${r.attachments.length} 张）',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _afterRecordId = v ?? ''),
+            ),
+          if (records.isNotEmpty) const SizedBox(height: 12),
+          TextField(
+            controller: _noteCtrl,
+            maxLines: 3,
+            decoration: InputDecoration(
+              labelText: '整改说明',
+              hintText: '例如：已调整管间距并重新打压',
+              border: const OutlineInputBorder(),
+              errorText: _err,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1974,19 +1631,8 @@ class _ReinspectDialogState extends ConsumerState<_ReinspectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _noteCtrl,
-        maxLines: 3,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: '复验备注（选填）',
-          hintText: '写明现场复测结果或接受说明',
-          border: const OutlineInputBorder(),
-          errorText: _err,
-        ),
-      ),
+    return AppSheetBody(
+      title: widget.title,
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -1997,6 +1643,17 @@ class _ReinspectDialogState extends ConsumerState<_ReinspectDialog> {
           child: const Text('确认'),
         ),
       ],
+      child: TextField(
+        controller: _noteCtrl,
+        maxLines: 3,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '复验备注（选填）',
+          hintText: '写明现场复测结果或接受说明',
+          border: const OutlineInputBorder(),
+          errorText: _err,
+        ),
+      ),
     );
   }
 }

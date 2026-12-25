@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/export/file_downloader.dart';
 import 'package:renojot/core/format/time_format.dart';
+import 'package:renojot/core/widgets/app_sheet.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/data/repositories/ops_repository.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
@@ -27,7 +28,7 @@ class MePage extends ConsumerWidget {
     WidgetRef ref,
     ProjectSummary activeProject,
   ) async {
-    await showDialog<void>(
+    await showAppSheet<void>(
       context: context,
       builder: (_) => _CreateInvitationDialog(isOwner: activeProject.isOwner),
     );
@@ -79,9 +80,10 @@ class MePage extends ConsumerWidget {
     ProjectExportType type,
   ) async {
     final job = ref.read(opsRepositoryProvider).projectExport(project.id, type);
-    final msg = await showDialog<String>(
+    final msg = await showAppSheet<String>(
       context: context,
-      barrierDismissible: false,
+      isDismissible: false,
+      showDragHandle: false,
       builder: (_) =>
           _ExportDialog(job: job, filename: '${project.name}-${type.suffix}'),
     );
@@ -91,34 +93,28 @@ class MePage extends ConsumerWidget {
   }
 
   Future<void> _showPrivacyDialog(BuildContext context) async {
-    await showDialog<void>(
+    await showAppSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('隐私与数据说明'),
-        content: const SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('1. 归属：预算、清单、账本和照片仅本项目家人可见。'),
-                SizedBox(height: 10),
-                Text('2. 照片：照片与 PDF 仅成员可访问，移除成员后立即失效。'),
-                SizedBox(height: 10),
-                Text('3. 协作：外部成员仅见共享施工，不见价格与合同。'),
-                SizedBox(height: 10),
-                Text('4. 导出与删除：家人可导出表格或含原图档案；所有者可转让、删除项目，账号可验密注销。'),
-              ],
-            ),
-          ),
-        ),
+      builder: (ctx) => AppSheetBody(
+        title: '隐私与数据说明',
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('我知道了'),
           ),
         ],
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('1. 归属：预算、清单、账本和照片仅本项目家人可见。'),
+            SizedBox(height: 10),
+            Text('2. 照片：照片与 PDF 仅成员可访问，移除成员后立即失效。'),
+            SizedBox(height: 10),
+            Text('3. 协作：外部成员仅见共享施工，不见价格与合同。'),
+            SizedBox(height: 10),
+            Text('4. 导出与删除：家人可导出表格或含原图档案；所有者可转让、删除项目，账号可验密注销。'),
+          ],
+        ),
       ),
     );
   }
@@ -221,7 +217,7 @@ class MePage extends ConsumerWidget {
                         trailing: p.isOwner
                             ? IconButton(
                                 tooltip: '重命名项目',
-                                onPressed: () => showDialog<void>(
+                                onPressed: () => showAppSheet<void>(
                                   context: context,
                                   builder: (_) =>
                                       _RenameProjectDialog(project: p),
@@ -531,7 +527,7 @@ class MePage extends ConsumerWidget {
                         title: const Text('附件存储容量'),
                         subtitle: const Text('查看照片和 PDF 占用空间'),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () => showDialog<void>(
+                        onTap: () => showAppSheet<void>(
                           context: context,
                           builder: (_) => _QuotaDialog(
                             projectId: activeProject.id,
@@ -545,7 +541,7 @@ class MePage extends ConsumerWidget {
                         title: const Text('关键操作记录'),
                         subtitle: const Text('查看导出与所有权变更记录'),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () => showDialog<void>(
+                        onTap: () => showAppSheet<void>(
                           context: context,
                           builder: (_) =>
                               _AuditLogsDialog(projectId: activeProject.id),

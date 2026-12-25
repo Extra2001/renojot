@@ -137,32 +137,9 @@ class _EditBudgetCapDialogState extends ConsumerState<_EditBudgetCapDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('设置项目预算上限'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('预算上限用于核算余额与结余，留空暂不设限。'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _controller,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: '总预算上限（元）',
-                hintText: '例如：215000',
-                prefixText: '¥ ',
-                border: const OutlineInputBorder(),
-                errorText: _err,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return AppSheetBody(
+      title: '设置项目预算上限',
+      subtitle: '预算上限用于核算余额与结余，留空暂不设限。',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -173,6 +150,18 @@ class _EditBudgetCapDialogState extends ConsumerState<_EditBudgetCapDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: TextField(
+        controller: _controller,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: '总预算上限（元）',
+          hintText: '例如：215000',
+          prefixText: '¥ ',
+          border: const OutlineInputBorder(),
+          errorText: _err,
+        ),
+      ),
     );
   }
 }
@@ -240,71 +229,8 @@ class _AddContractDialogState extends ConsumerState<_AddContractDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('新增装修合同'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '合同名称',
-                  hintText: '例如：整装施工合同、设计合同',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _vendorCtrl,
-                decoration: const InputDecoration(
-                  labelText: '签约方（选填）',
-                  hintText: '例如：XX 装饰公司',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _baseCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: '合同基础价（元）',
-                  hintText: '例如：156000',
-                  prefixText: '¥ ',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _softCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: '内含软装额度（元，选填）',
-                  hintText: '如 35000，包内不重复计入',
-                  prefixText: '¥ ',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (_err != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _err!,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '新增装修合同',
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -315,6 +241,59 @@ class _AddContractDialogState extends ConsumerState<_AddContractDialog> {
           child: const Text('保存'),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _titleCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '合同名称',
+              hintText: '例如：整装施工合同、设计合同',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _vendorCtrl,
+            decoration: const InputDecoration(
+              labelText: '签约方（选填）',
+              hintText: '例如：XX 装饰公司',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _baseCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '合同基础价（元）',
+              hintText: '例如：156000',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _softCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '内含软装额度（元，选填）',
+              hintText: '如 35000，包内不重复计入',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_err != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _err!,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -384,90 +363,9 @@ class _AddChangeDialogState extends ConsumerState<_AddChangeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('发起变更单'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                widget.contract.title,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _titleCtrl,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: '变更事项',
-                  hintText: '例如：全屋水电升级大管径',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('增项（+）')),
-                  ButtonSegment(value: false, label: Text('减项（-）')),
-                ],
-                selected: {_isIncrease},
-                onSelectionChanged: (v) =>
-                    setState(() => _isIncrease = v.first),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _deltaCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: '价差金额（元）',
-                  hintText: '例如：7000',
-                  prefixText: '¥ ',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _origCtrl,
-                decoration: const InputDecoration(
-                  labelText: '原方案（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _propCtrl,
-                decoration: const InputDecoration(
-                  labelText: '变更后方案（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _reasonCtrl,
-                decoration: const InputDecoration(
-                  labelText: '变更原因（选填）',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              if (_err != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _err!,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    return AppSheetBody(
+      title: '发起变更单',
+      subtitle: widget.contract.title,
       actions: [
         TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -478,6 +376,69 @@ class _AddChangeDialogState extends ConsumerState<_AddChangeDialog> {
           child: const Text('提交变更单'),
         ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _titleCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '变更事项',
+              hintText: '例如：全屋水电升级大管径',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          HorizontalTagSelector<bool>(
+            items: const [TagItem(true, '增项（+）'), TagItem(false, '减项（-）')],
+            selected: _isIncrease,
+            onSelected: (v) => setState(() => _isIncrease = v ?? true),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _deltaCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: '价差金额（元）',
+              hintText: '例如：7000',
+              prefixText: '¥ ',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _origCtrl,
+            decoration: const InputDecoration(
+              labelText: '原方案（选填）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _propCtrl,
+            decoration: const InputDecoration(
+              labelText: '变更后方案（选填）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonCtrl,
+            decoration: const InputDecoration(
+              labelText: '变更原因（选填）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_err != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _err!,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

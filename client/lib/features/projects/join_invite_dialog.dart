@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
+import 'package:renojot/core/widgets/app_sheet.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 
@@ -10,7 +11,7 @@ Future<ProjectSummary?> showCreateProjectDialog(
   BuildContext context,
   WidgetRef ref,
 ) {
-  return showDialog<ProjectSummary>(
+  return showAppSheet<ProjectSummary>(
     context: context,
     builder: (ctx) => _CreateProjectDialog(ref: ref),
   );
@@ -64,31 +65,9 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('创建新家项目'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('只填项目名称即可创建，其余可后补。'),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              maxLength: 120,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submitting ? null : _submit(),
-              decoration: InputDecoration(
-                labelText: '项目名称',
-                hintText: '例如：幸福里 1202',
-                border: const OutlineInputBorder(),
-                errorText: _error,
-              ),
-            ),
-          ],
-        ),
-      ),
+    return AppSheetBody(
+      title: '创建新家项目',
+      subtitle: '只填项目名称即可创建，其余可后补。',
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
@@ -105,6 +84,19 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
               : const Text('创建'),
         ),
       ],
+      child: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 120,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _submitting ? null : _submit(),
+        decoration: InputDecoration(
+          labelText: '项目名称',
+          hintText: '例如：幸福里 1202',
+          border: const OutlineInputBorder(),
+          errorText: _error,
+        ),
+      ),
     );
   }
 }
@@ -115,7 +107,7 @@ Future<ProjectSummary?> showJoinInviteDialog(
   WidgetRef ref, {
   String initialCode = '',
 }) {
-  return showDialog<ProjectSummary>(
+  return showAppSheet<ProjectSummary>(
     context: context,
     builder: (ctx) => _JoinInviteDialog(ref: ref, initialCode: initialCode),
   );
@@ -211,77 +203,8 @@ class _JoinInviteDialogState extends State<_JoinInviteDialog> {
     final tt = Theme.of(context).textTheme;
     final preview = _preview;
 
-    return AlertDialog(
-      title: const Text('输入邀请码加入项目'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: _codeController,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: '邀请码',
-                hintText: '例如：ABCD-EFGH-IJKL-MNOP',
-                border: const OutlineInputBorder(),
-                errorText: _error,
-              ),
-              onChanged: (_) {
-                if (_preview != null || _error != null) {
-                  setState(() {
-                    _preview = null;
-                    _error = null;
-                  });
-                }
-              },
-            ),
-            const SizedBox(height: 12),
-            if (preview == null)
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _previewCode,
-                icon: const Icon(Icons.search),
-                label: const Text('核对邀请信息'),
-              ),
-            if (_loading) ...[
-              const SizedBox(height: 12),
-              const LinearProgressIndicator(),
-            ],
-            if (preview != null) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: cs.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('邀请预览', style: tt.labelMedium),
-                    const SizedBox(height: 6),
-                    Text('项目：${preview.projectName}', style: tt.titleMedium),
-                    const SizedBox(height: 4),
-                    Text('角色：${preview.roleLabel}', style: tt.bodyMedium),
-                    Text('邀请人：${preview.inviterName}', style: tt.bodyMedium),
-                    Text(
-                      '有效期至：${formatLocalDateTime(preview.expiresAt)}',
-                      style: tt.bodySmall,
-                    ),
-                    if (preview.alreadyMember) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        '你已经是该项目成员，无需重复加入。',
-                        style: tt.bodySmall?.copyWith(color: cs.error),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+    return AppSheetBody(
+      title: '输入邀请码加入项目',
       actions: [
         TextButton(
           onPressed: _loading ? null : () => Navigator.of(context).pop(),
@@ -293,6 +216,72 @@ class _JoinInviteDialogState extends State<_JoinInviteDialog> {
             child: const Text('确认加入'),
           ),
       ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _codeController,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              labelText: '邀请码',
+              hintText: '例如：ABCD-EFGH-IJKL-MNOP',
+              border: const OutlineInputBorder(),
+              errorText: _error,
+            ),
+            onChanged: (_) {
+              if (_preview != null || _error != null) {
+                setState(() {
+                  _preview = null;
+                  _error = null;
+                });
+              }
+            },
+          ),
+          const SizedBox(height: 12),
+          if (preview == null)
+            OutlinedButton.icon(
+              onPressed: _loading ? null : _previewCode,
+              icon: const Icon(Icons.search),
+              label: const Text('核对邀请信息'),
+            ),
+          if (_loading) ...[
+            const SizedBox(height: 12),
+            const LinearProgressIndicator(),
+          ],
+          if (preview != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('邀请预览', style: tt.labelMedium),
+                  const SizedBox(height: 6),
+                  Text('项目：${preview.projectName}', style: tt.titleMedium),
+                  const SizedBox(height: 4),
+                  Text('角色：${preview.roleLabel}', style: tt.bodyMedium),
+                  Text('邀请人：${preview.inviterName}', style: tt.bodyMedium),
+                  Text(
+                    '有效期至：${formatLocalDateTime(preview.expiresAt)}',
+                    style: tt.bodySmall,
+                  ),
+                  if (preview.alreadyMember) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '你已经是该项目成员，无需重复加入。',
+                      style: tt.bodySmall?.copyWith(color: cs.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

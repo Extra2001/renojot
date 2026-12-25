@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:renojot/core/config/app_config.dart';
 import 'package:renojot/core/errors/app_error.dart';
+import 'package:renojot/core/widgets/app_sheet.dart';
+import 'package:renojot/core/widgets/horizontal_tag_selector.dart';
 import 'package:renojot/features/auth/auth_controller.dart';
 
 class AuthPage extends ConsumerStatefulWidget {
@@ -66,7 +68,7 @@ class _AuthPageState extends ConsumerState<AuthPage> {
   }
 
   Future<void> _showForgotPasswordDialog() async {
-    await showDialog<void>(
+    await showAppSheet<void>(
       context: context,
       builder: (_) =>
           _ForgotPasswordDialog(initialEmail: _emailController.text.trim()),
@@ -103,15 +105,11 @@ class _AuthPageState extends ConsumerState<AuthPage> {
                       ),
                     ),
                     const SizedBox(height: 24),
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment<bool>(value: false, label: Text('登录')),
-                        ButtonSegment<bool>(value: true, label: Text('注册')),
-                      ],
-                      selected: {_isRegister},
-                      onSelectionChanged: (v) {
-                        setState(() => _isRegister = v.first);
-                      },
+                    HorizontalTagSelector<bool>(
+                      items: const [TagItem(false, '登录'), TagItem(true, '注册')],
+                      selected: _isRegister,
+                      onSelected: (v) =>
+                          setState(() => _isRegister = v ?? false),
                     ),
                     const SizedBox(height: 20),
                     if (_isRegister) ...[
@@ -301,31 +299,8 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('找回密码'),
-      content: SizedBox(
-        width: 400,
-        child: _resultMessage != null
-            ? Text(_resultMessage!)
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('请输入注册邮箱，按提示重置密码。'),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _emailCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: '注册邮箱',
-                      border: const OutlineInputBorder(),
-                      errorText: _error,
-                    ),
-                  ),
-                ],
-              ),
-      ),
+    return AppSheetBody(
+      title: '找回密码',
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
@@ -337,6 +312,25 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
             child: Text(_submitting ? '提交中...' : '申请重置'),
           ),
       ],
+      child: _resultMessage != null
+          ? Text(_resultMessage!)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('请输入注册邮箱，按提示重置密码。'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: '注册邮箱',
+                    border: const OutlineInputBorder(),
+                    errorText: _error,
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }

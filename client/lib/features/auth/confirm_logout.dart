@@ -7,7 +7,7 @@ Future<void> confirmLogout(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('退出登录？'),
-      content: const Text('退出将清除本机所有项目的草稿和待发照片。若有未发送的内容，请先返回记录页重发。'),
+      content: const Text('退出会清除本机草稿和待发照片，请先发送未完成内容。'),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx, false),

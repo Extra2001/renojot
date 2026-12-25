@@ -44,10 +44,10 @@ class _ProjectOnboardingPageState extends ConsumerState<ProjectOnboardingPage> {
       appBar: AppBar(
         title: const Text(AppConfig.appNameZh),
         actions: [
-          TextButton.icon(
+          IconButton(
+            tooltip: '退出登录',
             onPressed: () => confirmLogout(context, ref),
             icon: const Icon(Icons.logout),
-            label: const Text('退出'),
           ),
         ],
       ),
@@ -69,7 +69,7 @@ class _ProjectOnboardingPageState extends ConsumerState<ProjectOnboardingPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '还没有加入任何装修项目。新建一个项目，或粘贴家人发来的邀请码加入。',
+                    '还没有项目。新建一个，或输入邀请码加入。',
                     style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                     textAlign: TextAlign.center,
                   ),

@@ -92,7 +92,7 @@ class _CreateItemDialogState extends ConsumerState<_CreateItemDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('只填物品名称即可创建，房间、预算和型号都可以后续补充。'),
+              const Text('只填名称即可创建，其他信息可后补。'),
               const SizedBox(height: 12),
               TextField(
                 controller: _nameCtrl,
@@ -104,34 +104,27 @@ class _CreateItemDialogState extends ConsumerState<_CreateItemDialog> {
                 ),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _roomCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '房间（选填）',
-                        hintText: '餐厅/主卧',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _categoryCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '类别（选填）',
-                        hintText: '家电/家具',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                ],
+              TextField(
+                controller: _roomCtrl,
+                decoration: const InputDecoration(
+                  labelText: '房间（选填）',
+                  hintText: '餐厅/主卧',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _categoryCtrl,
+                decoration: const InputDecoration(
+                  labelText: '类别（选填）',
+                  hintText: '家电/家具',
+                  border: OutlineInputBorder(),
+                ),
               ),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: _source,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: '来源',
                   border: OutlineInputBorder(),
@@ -154,7 +147,7 @@ class _CreateItemDialogState extends ConsumerState<_CreateItemDialog> {
                   decimal: true,
                 ),
                 decoration: const InputDecoration(
-                  labelText: '预算（元，选填，留空为未知）',
+                  labelText: '预算（元，选填）',
                   prefixText: '¥ ',
                   border: OutlineInputBorder(),
                 ),
@@ -254,7 +247,9 @@ class ItemsPage extends ConsumerWidget {
         return Scaffold(
           appBar: AppBar(
             title: Text(
-              activeProject == null ? '物品' : '物品 · ${activeProject.name}',
+              constraints.maxWidth < 600 || activeProject == null
+                  ? '物品'
+                  : '物品 · ${activeProject.name}',
             ),
             actions: [
               IconButton(
@@ -371,27 +366,10 @@ class _ItemListColumn extends ConsumerWidget {
                     Text('还没有采购物品', style: tt.titleSmall),
                     const SizedBox(height: 6),
                     Text(
-                      '可以先加一件正在挑选的家电或家具，也可以直接导入 UTF-8 CSV 采购清单。',
+                      '点右下角「加物品」，或从右上角导入 CSV 清单。',
                       style: tt.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.tonalIcon(
-                          onPressed: () => showCreateItemDialog(context, ref),
-                          icon: const Icon(Icons.add),
-                          label: const Text('新增物品'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => showCsvImportDialog(context, ref),
-                          icon: const Icon(Icons.upload_file_outlined),
-                          label: const Text('导入 CSV 清单'),
-                        ),
-                      ],
                     ),
                   ],
                 ),

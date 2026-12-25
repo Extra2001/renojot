@@ -102,6 +102,20 @@ class ItemRepository {
     }
   }
 
+  Future<void> deleteItem({
+    required String projectId,
+    required String itemId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/items/$itemId',
+        method: 'DELETE',
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
   Future<CandidateModel> createCandidate({
     required String projectId,
     required String itemId,
@@ -138,6 +152,21 @@ class ItemRepository {
     }
   }
 
+  Future<void> deleteCandidate({
+    required String projectId,
+    required String itemId,
+    required String candidateId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/items/$itemId/candidates/$candidateId',
+        method: 'DELETE',
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
   Future<CandidateQuote> addQuote({
     required String projectId,
     required String itemId,
@@ -159,6 +188,22 @@ class ItemRepository {
         },
       );
       return CandidateQuote.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteQuote({
+    required String projectId,
+    required String itemId,
+    required String candidateId,
+    required String quoteId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/items/$itemId/candidates/$candidateId/quotes/$quoteId',
+        method: 'DELETE',
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }

@@ -62,41 +62,51 @@ class _TransferOwnershipDialogState
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('转让项目 · ${widget.project.name}'),
+      title: const Text('转让项目'),
       content: SizedBox(
         width: 420,
-        child: widget.familyAdmins.isEmpty
-            ? const Text('当前项目还没有其他家庭管理员，请先邀请家人作为「家庭管理员」加入后再转让。')
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('转让后，对方将成为新的项目所有者，你的角色将调整为家庭管理员。'),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _selectedMemberId,
-                    decoration: const InputDecoration(
-                      labelText: '接收所有权的家庭管理员',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final m in widget.familyAdmins)
-                        DropdownMenuItem(value: m.id, child: Text(m.name)),
-                    ],
-                    onChanged: (v) =>
-                        setState(() => _selectedMemberId = v ?? ''),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 8),
+        child: SingleChildScrollView(
+          child: widget.familyAdmins.isEmpty
+              ? const Text('暂无其他家庭管理员，请先邀请家人加入。')
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     Text(
-                      _error!,
+                      widget.project.name,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    const Text('转让后对方成为所有者，你转为家庭管理员。'),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _selectedMemberId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: '接收人（家庭管理员）',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        for (final m in widget.familyAdmins)
+                          DropdownMenuItem(value: m.id, child: Text(m.name)),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _selectedMemberId = v ?? ''),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _error!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-              ),
+                ),
+        ),
       ),
       actions: [
         TextButton(
@@ -169,25 +179,25 @@ class _DeleteProjectDialogState extends ConsumerState<_DeleteProjectDialog> {
       title: const Text('永久删除项目'),
       content: SizedBox(
         width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '此操作将永久删除「${widget.project.name}」的全部记录、照片附件、采购清单与账本，无法恢复。建议先导出完整项目档案。',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _confirmCtrl,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: '请输入项目名称确认',
-                hintText: widget.project.name,
-                border: const OutlineInputBorder(),
-                errorText: _error,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('将永久删除「${widget.project.name}」的全部记录、照片与账本，无法恢复。建议先导出档案。'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _confirmCtrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: '请输入项目名称确认',
+                  hintText: widget.project.name,
+                  border: const OutlineInputBorder(),
+                  errorText: _error,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [
@@ -255,23 +265,25 @@ class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
       title: const Text('注销当前账号'),
       content: SizedBox(
         width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('注销后，你的个人账号与本机缓存将被清除，且无法再登录。如果你仍是某项目的所有者，请先转让或删除该项目。'),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _pwdCtrl,
-              obscureText: true,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: '当前登录密码',
-                border: const OutlineInputBorder(),
-                errorText: _error,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('注销将清除账号与本机缓存，且无法登录。请先处理名下项目。'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _pwdCtrl,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: '当前登录密码',
+                  border: const OutlineInputBorder(),
+                  errorText: _error,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [
@@ -333,16 +345,24 @@ class _CreateInvitationDialogState
   Widget build(BuildContext context) {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    final roleDesc = switch (_role) {
+      'family_admin' => '可管理预算、采购、验收与外部成员。',
+      'collaborator' => '工长或设计师，仅见共享施工，不见价格。',
+      _ => '只读查看共享进度与记录。',
+    };
 
     if (_generatedCode != null) {
       return AlertDialog(
-        title: Text('已生成邀请码（${roleDisplayName(_role)}）'),
+        title: const Text('已生成邀请码'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('单次有效，24 小时后自动过期，可随时撤销：'),
+              Text(
+                '${roleDisplayName(_role)} · 24 小时内有效，仅可使用一次：',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
               const SizedBox(height: 12),
               SelectableText(_generatedCode!, style: tt.headlineSmall),
             ],
@@ -379,6 +399,7 @@ class _CreateInvitationDialogState
             children: [
               DropdownButtonFormField<String>(
                 initialValue: _role,
+                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: '成员角色',
                   border: OutlineInputBorder(),
@@ -387,16 +408,13 @@ class _CreateInvitationDialogState
                   if (widget.isOwner)
                     const DropdownMenuItem(
                       value: 'family_admin',
-                      child: Text('家庭管理员（可管预算、采购、验收与外部成员）'),
+                      child: Text('家庭管理员'),
                     ),
                   const DropdownMenuItem(
                     value: 'collaborator',
-                    child: Text('外部协作者（工长/设计师，仅见共享施工与整改，不见家庭价格）'),
+                    child: Text('外部协作者'),
                   ),
-                  const DropdownMenuItem(
-                    value: 'guest',
-                    child: Text('访客（仅只读查看共享进度与记录）'),
-                  ),
+                  const DropdownMenuItem(value: 'guest', child: Text('访客')),
                 ],
                 onChanged: (v) {
                   if (v != null) setState(() => _role = v);
@@ -404,7 +422,12 @@ class _CreateInvitationDialogState
               ),
               const SizedBox(height: 10),
               Text(
-                '预算、账本、合同和家庭私密记录默认仅对家庭成员可见，邀请外部协作者或访客不会泄露任何价格信息。',
+                roleDesc,
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '预算、账本、合同与私密记录仅家人可见。',
                 style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
               if (_error != null) ...[
@@ -423,6 +446,91 @@ class _CreateInvitationDialogState
         FilledButton(
           onPressed: _loading ? null : _generate,
           child: Text(_loading ? '生成中...' : '生成邀请码'),
+        ),
+      ],
+    );
+  }
+}
+
+class _RenameProjectDialog extends ConsumerStatefulWidget {
+  const _RenameProjectDialog({required this.project});
+
+  final ProjectSummary project;
+
+  @override
+  ConsumerState<_RenameProjectDialog> createState() =>
+      _RenameProjectDialogState();
+}
+
+class _RenameProjectDialogState extends ConsumerState<_RenameProjectDialog> {
+  late final TextEditingController _nameCtrl;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.project.name);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty || name.runes.length > 120) {
+      setState(() => _error = '请填写 1 至 120 字的项目名称');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(projectControllerProvider.notifier)
+          .renameProject(name, projectId: widget.project.id);
+      if (mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('项目名称已更新')));
+      }
+    } on AppError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('重命名项目'),
+      content: SizedBox(
+        width: 400,
+        child: TextField(
+          controller: _nameCtrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '项目名称',
+            hintText: '例如：幸福里 1202',
+            border: const OutlineInputBorder(),
+            errorText: _error,
+          ),
+          onSubmitted: _busy ? null : (_) => _submit(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: const Text('保存'),
         ),
       ],
     );

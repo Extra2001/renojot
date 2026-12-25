@@ -61,7 +61,7 @@ class _EditBudgetCapDialogState extends ConsumerState<_EditBudgetCapDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('预算上限用于核算可用余额与预计结余，留空表示暂未设限。'),
+            const Text('预算上限用于核算余额与结余，留空暂不设限。'),
             const SizedBox(height: 12),
             TextField(
               controller: _controller,
@@ -204,8 +204,8 @@ class _AddContractDialogState extends ConsumerState<_AddContractDialog> {
                   decimal: true,
                 ),
                 decoration: const InputDecoration(
-                  labelText: '内含软装/包内额度（元，选填）',
-                  hintText: '如 35000，包内不重复计入预算',
+                  labelText: '内含软装额度（元，选填）',
+                  hintText: '如 35000，包内不重复计入',
                   prefixText: '¥ ',
                   border: OutlineInputBorder(),
                 ),
@@ -302,7 +302,7 @@ class _AddChangeDialogState extends ConsumerState<_AddChangeDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('发起变更单 · ${widget.contract.title}'),
+      title: const Text('发起变更单'),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -310,6 +310,13 @@ class _AddChangeDialogState extends ConsumerState<_AddChangeDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text(
+                widget.contract.title,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
               TextField(
                 controller: _titleCtrl,
                 autofocus: true,

@@ -97,6 +97,7 @@ class RecordRepository {
     String? content,
     String? appendNote,
     String? roomName,
+    String? wallLabel,
     String? stageName,
   }) async {
     try {
@@ -106,6 +107,7 @@ class RecordRepository {
         body['appendNote'] = appendNote.trim();
       }
       if (roomName != null) body['roomName'] = roomName;
+      if (wallLabel != null) body['wallLabel'] = wallLabel;
       if (stageName != null) body['stageName'] = stageName;
 
       final raw = await _holder.client.send<dynamic>(
@@ -140,6 +142,36 @@ class RecordRepository {
         method: 'POST',
         body: {'clientOpId': clientOpId},
         files: multipartFiles,
+      );
+      return SiteRecord.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteRecord({
+    required String projectId,
+    required String recordId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/records/$recordId',
+        method: 'DELETE',
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<SiteRecord> deleteAttachment({
+    required String projectId,
+    required String recordId,
+    required String attachmentId,
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/records/$recordId/attachments/$attachmentId',
+        method: 'DELETE',
       );
       return SiteRecord.fromJson(_asMap(raw));
     } catch (e) {

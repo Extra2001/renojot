@@ -131,10 +131,26 @@ class SiteController extends Notifier<SiteState> {
     await refresh(projectId: pid, silent: true);
   }
 
+  Future<void> renameStage(String stageId, String name) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref
+        .read(siteRepositoryProvider)
+        .updateStage(projectId: pid, stageId: stageId, name: name);
+    await refresh(projectId: pid, silent: true);
+  }
+
   Future<void> deleteStage(String stageId) async {
     final pid = state.projectId;
     if (pid == null) return;
     await ref.read(siteRepositoryProvider).deleteStage(pid, stageId);
+    await refresh(projectId: pid, silent: true);
+  }
+
+  Future<void> deleteTask(String taskId) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref.read(siteRepositoryProvider).deleteTask(pid, taskId);
     await refresh(projectId: pid, silent: true);
   }
 
@@ -145,6 +161,7 @@ class SiteController extends Notifier<SiteState> {
     int priority = 2,
     String visibility = 'family',
     String relatedItemId = '',
+    String notes = '',
   }) async {
     final pid = state.projectId;
     if (pid == null) return;
@@ -158,6 +175,7 @@ class SiteController extends Notifier<SiteState> {
           priority: priority,
           visibility: visibility,
           relatedItemId: relatedItemId,
+          notes: notes,
         );
     await refresh(projectId: pid, silent: true);
   }
@@ -171,6 +189,32 @@ class SiteController extends Notifier<SiteState> {
           projectId: pid,
           taskId: task.id,
           status: task.isDone ? 'open' : 'done',
+        );
+    await refresh(projectId: pid, silent: true);
+  }
+
+  Future<void> updateTask({
+    required String taskId,
+    required String title,
+    required String stageName,
+    required String dueDate,
+    required int priority,
+    required String visibility,
+    required String notes,
+  }) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref
+        .read(siteRepositoryProvider)
+        .updateTask(
+          projectId: pid,
+          taskId: taskId,
+          title: title,
+          stageName: stageName,
+          dueDate: dueDate,
+          priority: priority,
+          visibility: visibility,
+          notes: notes,
         );
     await refresh(projectId: pid, silent: true);
   }
@@ -203,6 +247,13 @@ class SiteController extends Notifier<SiteState> {
     await refresh(projectId: pid, silent: true);
   }
 
+  Future<void> deleteInspection(String inspectionId) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref.read(siteRepositoryProvider).deleteInspection(pid, inspectionId);
+    await refresh(projectId: pid, silent: true);
+  }
+
   Future<void> createIssue({
     String inspectionId = '',
     String stageName = '',
@@ -232,6 +283,13 @@ class SiteController extends Notifier<SiteState> {
           beforeRecordId: beforeRecordId,
           visibility: visibility,
         );
+    await refresh(projectId: pid, silent: true);
+  }
+
+  Future<void> deleteIssue(String issueId) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref.read(siteRepositoryProvider).deleteIssue(pid, issueId);
     await refresh(projectId: pid, silent: true);
   }
 

@@ -48,7 +48,9 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.POST("/projects/{id}/records", handleCreateRecord).Bind(upload.Limit(maxFormBytes))
 	authed.GET("/projects/{id}/records/{recordId}", handleGetRecord)
 	authed.PATCH("/projects/{id}/records/{recordId}", handleUpdateRecord)
+	authed.DELETE("/projects/{id}/records/{recordId}", handleDeleteRecord)
 	authed.POST("/projects/{id}/records/{recordId}/attachments", handleAddAttachments).Bind(upload.Limit(maxFormBytes))
+	authed.DELETE("/projects/{id}/records/{recordId}/attachments/{attId}", handleDeleteAttachment)
 }
 
 func handleListRecords(e *core.RequestEvent) error {
@@ -566,6 +568,98 @@ func handleAddAttachments(e *core.RequestEvent) error {
 		return e.InternalServerError("读取更新后记录失败", err)
 	}
 	return e.JSON(http.StatusCreated, dto)
+}
+
+func handleDeleteRecord(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	recordID := e.Request.PathValue("recordId")
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
+		return err
+	}
+	if !member.CanWriteSharedRecords() {
+		return e.ForbiddenError("访客仅可查看共享施工内容", nil)
+	}
+
+	errNotFound := errors.New("not_found")
+	err = e.App.RunInTransaction(func(txApp core.App) error {
+		rec, err := txApp.FindRecordById("records", recordID)
+		if err != nil || rec.GetString("project") != projectID {
+			return errNotFound
+		}
+		if !member.IsFamilyMember() && (rec.GetString("visibility") != "shared" || rec.GetString("createdBy") != e.Auth.Id) {
+			return errNotFound
+		}
+		return txApp.Delete(rec)
+	})
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return e.NotFoundError("记录不存在或无权访问", nil)
+		}
+		return e.InternalServerError("删除记录失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": recordID})
+}
+
+func handleDeleteAttachment(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	recordID := e.Request.PathValue("recordId")
+	attID := e.Request.PathValue("attId")
+	member, err := authz.RequireProjectMember(e, projectID)
+	if err != nil {
+		return err
+	}
+	if !member.CanWriteSharedRecords() {
+		return e.ForbiddenError("访客仅可查看共享施工内容", nil)
+	}
+
+	errNotFound := errors.New("not_found")
+	errLast := errors.New("last_attachment")
+	var updatedRec *core.Record
+	err = e.App.RunInTransaction(func(txApp core.App) error {
+		rec, err := txApp.FindRecordById("records", recordID)
+		if err != nil || rec.GetString("project") != projectID {
+			return errNotFound
+		}
+		if !member.IsFamilyMember() && (rec.GetString("visibility") != "shared" || rec.GetString("createdBy") != e.Auth.Id) {
+			return errNotFound
+		}
+		att, err := txApp.FindRecordById("attachments", attID)
+		if err != nil || att.GetString("project") != projectID || att.GetString("record") != recordID {
+			return errNotFound
+		}
+		atts, err := txApp.FindAllRecords("attachments", dbx.HashExp{"record": rec.Id})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(rec.GetString("content")) == "" && len(atts) <= 1 {
+			return errLast
+		}
+		if err := txApp.Delete(att); err != nil {
+			return err
+		}
+		rec.Set("revision", rec.GetInt("revision")+1)
+		if err := txApp.Save(rec); err != nil {
+			return err
+		}
+		updatedRec = rec
+		return nil
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows):
+			return e.NotFoundError("记录或附件不存在或无权访问", nil)
+		case errors.Is(err, errLast):
+			return authz.WriteError(e, http.StatusBadRequest, "empty_record", "记录至少需要保留一句话或一张照片，不能删除最后一个附件", nil)
+		default:
+			return e.InternalServerError("删除附件失败", err)
+		}
+	}
+	dto, err := serializeRecordWithAttachments(e.App, updatedRec)
+	if err != nil {
+		return e.InternalServerError("读取更新后记录失败", err)
+	}
+	return e.JSON(http.StatusOK, dto)
 }
 
 var errQuota = errors.New("storage quota exceeded")

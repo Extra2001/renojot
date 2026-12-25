@@ -57,13 +57,17 @@ class SiteRepository {
   Future<SiteStage> updateStage({
     required String projectId,
     required String stageId,
-    required String status,
+    String? name,
+    String? status,
   }) async {
     try {
+      final body = <String, dynamic>{};
+      if (name != null) body['name'] = name.trim();
+      if (status != null) body['status'] = status;
       final raw = await _holder.client.send<dynamic>(
         '/api/renovation/v1/projects/$projectId/stages/$stageId',
         method: 'PATCH',
-        body: {'status': status},
+        body: body,
       );
       return SiteStage.fromJson(_asMap(raw));
     } catch (e) {
@@ -105,6 +109,7 @@ class SiteRepository {
     int priority = 2,
     String visibility = 'family',
     String relatedItemId = '',
+    String notes = '',
   }) async {
     try {
       final raw = await _holder.client.send<dynamic>(
@@ -116,8 +121,51 @@ class SiteRepository {
           'dueDate': dueDate.trim(),
           'priority': priority,
           'visibility': visibility,
+          'notes': notes.trim(),
           if (relatedItemId.isNotEmpty) 'relatedItemId': relatedItemId,
         },
+      );
+      return SiteTask.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteTask(String projectId, String taskId) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/tasks/$taskId',
+        method: 'DELETE',
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<SiteTask> updateTask({
+    required String projectId,
+    required String taskId,
+    String? title,
+    String? stageName,
+    String? dueDate,
+    int? priority,
+    String? status,
+    String? visibility,
+    String? notes,
+  }) async {
+    try {
+      final body = <String, dynamic>{};
+      if (title != null) body['title'] = title.trim();
+      if (stageName != null) body['stageName'] = stageName.trim();
+      if (dueDate != null) body['dueDate'] = dueDate.trim();
+      if (priority != null) body['priority'] = priority;
+      if (status != null) body['status'] = status;
+      if (visibility != null) body['visibility'] = visibility;
+      if (notes != null) body['notes'] = notes.trim();
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/tasks/$taskId',
+        method: 'PATCH',
+        body: body,
       );
       return SiteTask.fromJson(_asMap(raw));
     } catch (e) {
@@ -129,18 +177,7 @@ class SiteRepository {
     required String projectId,
     required String taskId,
     required String status,
-  }) async {
-    try {
-      final raw = await _holder.client.send<dynamic>(
-        '/api/renovation/v1/projects/$projectId/tasks/$taskId',
-        method: 'PATCH',
-        body: {'status': status},
-      );
-      return SiteTask.fromJson(_asMap(raw));
-    } catch (e) {
-      throw mapPocketBaseError(e);
-    }
-  }
+  }) => updateTask(projectId: projectId, taskId: taskId, status: status);
 
   Future<List<SiteInspection>> listInspections(String projectId) async {
     try {
@@ -184,6 +221,17 @@ class SiteRepository {
         },
       );
       return SiteInspection.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteInspection(String projectId, String inspectionId) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/inspections/$inspectionId',
+        method: 'DELETE',
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }
@@ -268,6 +316,17 @@ class SiteRepository {
         },
       );
       return SiteIssue.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteIssue(String projectId, String issueId) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/issues/$issueId',
+        method: 'DELETE',
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }

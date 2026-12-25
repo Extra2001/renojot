@@ -147,7 +147,7 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: const Text('这条记录和所附照片会从本机删除，无法撤销。'),
+        content: const Text('记录和照片会从本机删除，无法撤销。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -313,15 +313,16 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
           if (pending.length > 1)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '本机暂存 ${pending.length} 条待发记录',
-                      style: tt.labelLarge?.copyWith(color: cs.error),
-                    ),
+                  Text(
+                    '本机暂存 ${pending.length} 条待发记录',
+                    style: tt.labelLarge?.copyWith(color: cs.error),
                   ),
-                  FilledButton.tonalIcon(
+                  TextButton.icon(
                     onPressed: () async {
                       final res = await ref
                           .read(recordControllerProvider.notifier)
@@ -336,7 +337,7 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                         );
                       }
                     },
-                    icon: const Icon(Icons.sync),
+                    icon: const Icon(Icons.sync, size: 18),
                     label: const Text('全部重发'),
                   ),
                 ],
@@ -449,8 +450,16 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                     style: tt.titleMedium,
                   ),
                   const SizedBox(height: 8),
-                  if (recState.hasActiveFilters)
-                    OutlinedButton(
+                  Text(
+                    recState.hasActiveFilters
+                        ? '调整或清除筛选条件后再试。'
+                        : (widget.canWrite ? '点右下角「随手拍」记录现场。' : '暂无可查看的现场记录。'),
+                    style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (recState.hasActiveFilters) ...[
+                    const SizedBox(height: 8),
+                    TextButton(
                       onPressed: () {
                         _searchController.clear();
                         ref
@@ -458,19 +467,8 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                             .clearFilters();
                       },
                       child: const Text('清除筛选条件'),
-                    )
-                  else if (widget.canWrite)
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const ComposeRecordPage(),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.add_a_photo_outlined),
-                      label: const Text('随手拍记一条'),
                     ),
+                  ],
                 ],
               ),
             )

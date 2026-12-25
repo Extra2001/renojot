@@ -115,9 +115,7 @@ class _CsvImportDialogState extends ConsumerState<_CsvImportDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                '支持标准表头（来源行ID、类别、采购项目、预算、是否已购、备注）。导入不会覆盖已有付款，重复行自动跳过。',
-              ),
+              const Text('按标准表头导入，不覆盖已有付款，重复行自动跳过。'),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
@@ -170,7 +168,7 @@ class _CsvImportDialogState extends ConsumerState<_CsvImportDialog> {
                       Text('导入预览（币种：人民币）', style: tt.titleSmall),
                       const SizedBox(height: 6),
                       Text(
-                        '总计 ${preview.totalRows} 行 · 可新增 ${preview.importableRows} 行 · 重复跳过 ${preview.duplicateRows} 行 · 异常 ${preview.errorRows} 行',
+                        '共 ${preview.totalRows} 行：可导入 ${preview.importableRows}，跳过重复 ${preview.duplicateRows}，异常 ${preview.errorRows}',
                         style: tt.bodyMedium,
                       ),
                       Text(

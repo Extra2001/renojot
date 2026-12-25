@@ -84,11 +84,14 @@ class FinancePage extends ConsumerWidget {
     final contracts = fin.contracts;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
+    final isNarrow = MediaQuery.sizeOf(context).width < 600;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          activeProject == null ? '账本' : '账本 · ${activeProject.name}',
+          isNarrow || activeProject == null
+              ? '账本'
+              : '账本 · ${activeProject.name}',
         ),
         actions: [
           IconButton(
@@ -127,27 +130,26 @@ class FinancePage extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                        Row(
                           children: [
-                            Text(
-                              budget.budgetCapCents == null
-                                  ? '总预算上限：未设置'
-                                  : '总预算上限：${formatYuanFromCents(budget.budgetCapCents)}',
-                              style: tt.titleMedium,
+                            Expanded(
+                              child: Text(
+                                budget.budgetCapCents == null
+                                    ? '总预算上限：未设置'
+                                    : '总预算上限：${formatYuanFromCents(budget.budgetCapCents)}',
+                                style: tt.titleMedium,
+                              ),
                             ),
-                            TextButton.icon(
+                            IconButton(
+                              tooltip: budget.budgetCapCents == null
+                                  ? '设置预算上限'
+                                  : '调整预算上限',
                               onPressed: () => _editBudgetCap(
                                 context,
                                 ref,
                                 budget.budgetCapCents,
                               ),
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              label: Text(
-                                budget.budgetCapCents == null ? '设置上限' : '调整上限',
-                              ),
+                              icon: const Icon(Icons.edit_outlined),
                             ),
                           ],
                         ),
@@ -195,14 +197,14 @@ class FinancePage extends ConsumerWidget {
                         if (budget.pendingRefundCents > 0) ...[
                           const SizedBox(height: 10),
                           Text(
-                            '另有待退金额 ${formatYuanFromCents(budget.pendingRefundCents)}（到账后才会扣减已付净额）',
+                            '待退 ${formatYuanFromCents(budget.pendingRefundCents)}，到账后扣减已付',
                             style: tt.bodySmall?.copyWith(color: cs.primary),
                           ),
                         ],
                         if (budget.estimateIncomplete) ...[
                           const SizedBox(height: 8),
                           Text(
-                            '估算不完整：还有 ${budget.estimateIncompleteCount} 项自购物品未填预算或成交价，预计结余暂未计入这些项目。',
+                            '还有 ${budget.estimateIncompleteCount} 项物品缺预算或成交价，预计结余未计入。',
                             style: tt.bodySmall?.copyWith(color: cs.error),
                           ),
                         ],
@@ -213,19 +215,16 @@ class FinancePage extends ConsumerWidget {
                 const SizedBox(height: 20),
 
                 // 装修合同与变更单（仅家庭成员可见）
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
                   children: [
-                    Text('装修合同与变更单', style: tt.titleMedium),
-                    FilledButton.tonalIcon(
+                    Expanded(child: Text('装修合同与变更单', style: tt.titleMedium)),
+                    IconButton.filledTonal(
+                      tooltip: '新增合同',
                       onPressed: () => showDialog<void>(
                         context: context,
                         builder: (_) => const _AddContractDialog(),
                       ),
-                      icon: const Icon(Icons.description_outlined),
-                      label: const Text('新增合同'),
+                      icon: const Icon(Icons.add),
                     ),
                   ],
                 ),
@@ -235,7 +234,7 @@ class FinancePage extends ConsumerWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Text(
-                        '如签有整装、半包或设计合同，可在此录入合同价与软装额度，已批准变更单会自动计入预计最终支出且不重复计费。',
+                        '录入合同价与软装额度，已批准变更单自动计入。',
                         style: tt.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -312,17 +311,10 @@ class FinancePage extends ConsumerWidget {
                           Text('还没有记账流水', style: tt.titleSmall),
                           const SizedBox(height: 6),
                           Text(
-                            '付定金、付合同分期、付尾款或收到降价退款时记一笔，账本会自动汇总余额与预计结余。',
+                            '点右下角「记一笔」，记录定金、分期或退款。',
                             style: tt.bodyMedium?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
-                          ),
-                          const SizedBox(height: 12),
-                          FilledButton.tonalIcon(
-                            onPressed: () =>
-                                showAddTransactionDialog(context, ref),
-                            icon: const Icon(Icons.add),
-                            label: const Text('去记第一笔'),
                           ),
                         ],
                       ),
@@ -333,39 +325,40 @@ class FinancePage extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Card.outlined(
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: tx.isRefund
-                                ? cs.primaryContainer
-                                : cs.secondaryContainer,
-                            child: Icon(
-                              tx.isRefund
-                                  ? Icons.keyboard_return
-                                  : Icons.payments_outlined,
-                            ),
-                          ),
-                          title: Text(
-                            tx.itemName.isNotEmpty
-                                ? tx.itemName
-                                : (tx.note.isNotEmpty ? tx.note : '未关联支出'),
-                          ),
-                          subtitle: Text(
-                            [
-                              tx.isRefund
-                                  ? (tx.isPendingRefund ? '退款（待退）' : '退款（已到账）')
-                                  : paymentStageLabel(tx.paymentStage),
-                              if (tx.category.isNotEmpty) tx.category,
-                              tx.authorName,
-                              formatLocalDateTime(tx.occurredAt),
-                              if (tx.note.isNotEmpty && tx.itemName.isNotEmpty)
-                                tx.note,
-                            ].join(' · '),
-                          ),
-                          trailing: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
+                        child: Column(
+                          children: [
+                            ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor: tx.isRefund
+                                    ? cs.primaryContainer
+                                    : cs.secondaryContainer,
+                                child: Icon(
+                                  tx.isRefund
+                                      ? Icons.keyboard_return
+                                      : Icons.payments_outlined,
+                                ),
+                              ),
+                              title: Text(
+                                tx.itemName.isNotEmpty
+                                    ? tx.itemName
+                                    : (tx.note.isNotEmpty ? tx.note : '未关联支出'),
+                              ),
+                              subtitle: Text(
+                                [
+                                  tx.isRefund
+                                      ? (tx.isPendingRefund
+                                            ? '退款（待退）'
+                                            : '退款（已到账）')
+                                      : paymentStageLabel(tx.paymentStage),
+                                  if (tx.category.isNotEmpty) tx.category,
+                                  tx.authorName,
+                                  formatLocalDateTime(tx.occurredAt),
+                                  if (tx.note.isNotEmpty &&
+                                      tx.itemName.isNotEmpty)
+                                    tx.note,
+                                ].join(' · '),
+                              ),
+                              trailing: Text(
                                 tx.isRefund
                                     ? '+${formatYuanFromCents(tx.amountCents)}'
                                     : '-${formatYuanFromCents(tx.amountCents)}',
@@ -375,19 +368,26 @@ class FinancePage extends ConsumerWidget {
                                       : cs.onSurface,
                                 ),
                               ),
-                              if (tx.isPendingRefund)
-                                TextButton(
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
+                            ),
+                            if (tx.isPendingRefund)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: () => ref
+                                        .read(
+                                          financeControllerProvider.notifier,
+                                        )
+                                        .settleRefund(tx.id),
+                                    child: const Text('标记已到账'),
                                   ),
-                                  onPressed: () => ref
-                                      .read(financeControllerProvider.notifier)
-                                      .settleRefund(tx.id),
-                                  child: const Text('标记已到账'),
                                 ),
-                            ],
-                          ),
+                              ),
+                          ],
                         ),
                       ),
                     ),

@@ -81,7 +81,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
   Future<void> _submit() async {
     final cents = parseYuanInputToCents(_amountController.text);
     if (cents == null || cents <= 0) {
-      setState(() => _error = '请输入大于 0 的金额（单位：元，最多两位小数）');
+      setState(() => _error = '请输入大于 0 的金额（最多两位小数）');
       return;
     }
     if (_txType == 'refund' && _selectedOriginalTxId.isEmpty) {
@@ -245,6 +245,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
               if (_txType == 'expense') ...[
                 DropdownButtonFormField<String>(
                   initialValue: _paymentStage,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: '付款类型',
                     border: OutlineInputBorder(),
@@ -288,6 +289,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _refundKind,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: '退款原因',
                     border: OutlineInputBorder(),
@@ -304,6 +306,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _refundStatus,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: '到账状态',
                     border: OutlineInputBorder(),
@@ -312,7 +315,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                     DropdownMenuItem(value: 'settled', child: Text('已到账')),
                     DropdownMenuItem(
                       value: 'pending_refund',
-                      child: Text('待退（暂不扣减已付净额）'),
+                      child: Text('待退（到账后再扣减）'),
                     ),
                   ],
                   onChanged: (v) {
@@ -325,7 +328,7 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                     value: _adjustItemTotal,
                     onChanged: (v) =>
                         setState(() => _adjustItemTotal = v ?? true),
-                    title: const Text('退款到账时同步调低物品成交总价'),
+                    title: const Text('到账后调低物品成交总价'),
                   ),
               ],
               const SizedBox(height: 12),

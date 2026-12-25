@@ -19,7 +19,7 @@ Future<ExportDestination?> openExportDestination(
   if (!web.window.isSecureContext || _picker == null) {
     throw const AppError(
       kind: AppErrorKind.validation,
-      message: '当前浏览器不支持流式保存，请在 HTTPS 下使用桌面版 Chrome 或 Edge',
+      message: '当前浏览器不支持流式保存，请改用桌面版 Chrome 或 Edge。',
     );
   }
   final web.FileSystemFileHandle handle;

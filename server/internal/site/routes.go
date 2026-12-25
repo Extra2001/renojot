@@ -2,8 +2,10 @@ package site
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,15 +44,18 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.GET("/projects/{id}/tasks", handleListTasks)
 	authed.POST("/projects/{id}/tasks", handleCreateTask)
 	authed.PATCH("/projects/{id}/tasks/{taskId}", handleUpdateTask)
+	authed.DELETE("/projects/{id}/tasks/{taskId}", handleDeleteTask)
 
 	// 施工验收与分次复验（原记录不可被复验覆盖）
 	authed.GET("/projects/{id}/inspections", handleListInspections)
 	authed.POST("/projects/{id}/inspections", handleCreateInspection)
+	authed.DELETE("/projects/{id}/inspections/{inspectionId}", handleDeleteInspection)
 
 	// 整改事项与复验轨迹（保留整改前后两批照片，工长仅可反馈分配给自己的事项）
 	authed.GET("/projects/{id}/issues", handleListIssues)
 	authed.POST("/projects/{id}/issues", handleCreateIssue)
 	authed.PATCH("/projects/{id}/issues/{issueId}", handleUpdateIssue)
+	authed.DELETE("/projects/{id}/issues/{issueId}", handleDeleteIssue)
 
 	// 按阶段导出施工记录与验收清单（严格按成员权限隔离，工长绝不读到家庭私密记录或价格）
 	authed.GET("/projects/{id}/export/stage-report.csv", handleExportStageReportCSV)
@@ -1006,4 +1011,72 @@ func issueStatusZh(s string) string {
 	default:
 		return s
 	}
+}
+
+func handleDeleteTask(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	taskID := e.Request.PathValue("taskId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	r, err := e.App.FindRecordById("tasks", taskID)
+	if err != nil || r.GetString("project") != projectID {
+		return e.NotFoundError("待办不存在", nil)
+	}
+	if err := e.App.Delete(r); err != nil {
+		return e.InternalServerError("删除待办失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": taskID})
+}
+
+func handleDeleteInspection(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	inspectionID := e.Request.PathValue("inspectionId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	errNotFound := errors.New("not_found")
+	err := e.App.RunInTransaction(func(txApp core.App) error {
+		r, err := txApp.FindRecordById("inspections", inspectionID)
+		if err != nil || r.GetString("project") != projectID {
+			return errNotFound
+		}
+		children, err := txApp.FindAllRecords("inspections", dbx.HashExp{
+			"project":            projectID,
+			"parentInspectionId": inspectionID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			child.Set("parentInspectionId", "")
+			if err := txApp.Save(child); err != nil {
+				return err
+			}
+		}
+		return txApp.Delete(r)
+	})
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return e.NotFoundError("验收记录不存在", nil)
+		}
+		return e.InternalServerError("删除验收记录失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": inspectionID})
+}
+
+func handleDeleteIssue(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	issueID := e.Request.PathValue("issueId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	r, err := e.App.FindRecordById("issues", issueID)
+	if err != nil || r.GetString("project") != projectID {
+		return e.NotFoundError("整改事项不存在", nil)
+	}
+	if err := e.App.Delete(r); err != nil {
+		return e.InternalServerError("删除整改事项失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": issueID})
 }

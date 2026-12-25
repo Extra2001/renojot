@@ -85,6 +85,7 @@ class ItemDetailView extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: source,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: '来源',
                       border: OutlineInputBorder(),
@@ -103,8 +104,9 @@ class ItemDetailView extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: progress,
+                    isExpanded: true,
                     decoration: const InputDecoration(
-                      labelText: '采购进度（仅改已购不会自动记账）',
+                      labelText: '采购进度（不自动记账）',
                       border: OutlineInputBorder(),
                     ),
                     items: const [
@@ -126,6 +128,7 @@ class ItemDetailView extends ConsumerWidget {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: planStatus,
+                    isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: '计划状态',
                       border: OutlineInputBorder(),
@@ -155,7 +158,8 @@ class ItemDetailView extends ConsumerWidget {
                       decimal: true,
                     ),
                     decoration: const InputDecoration(
-                      labelText: '行预算（元，留空为未知，0 为免费）',
+                      labelText: '行预算（元，留空未知）',
+                      hintText: '0 为免费',
                       prefixText: '¥ ',
                       border: OutlineInputBorder(),
                     ),
@@ -251,7 +255,7 @@ class ItemDetailView extends ConsumerWidget {
                     await ref
                         .read(itemControllerProvider.notifier)
                         .loadDetail(item.id, silent: true);
-                    setDialogState(() => err = '该物品刚被家人更新，已刷新最新数据，请关闭弹窗核对后再保存');
+                    setDialogState(() => err = '物品刚被家人更新，已刷新，请核对后重试。');
                   } else {
                     setDialogState(() => err = e.message);
                   }
@@ -267,6 +271,230 @@ class ItemDetailView extends ConsumerWidget {
     confirmedCtrl.dispose();
     roomCtrl.dispose();
     reasonCtrl.dispose();
+  }
+
+  Future<void> _editItemBasicInfo(BuildContext context, WidgetRef ref) async {
+    final nameCtrl = TextEditingController(text: item.name);
+    final categoryCtrl = TextEditingController(text: item.category);
+    final quantityCtrl = TextEditingController(text: '${item.quantity}');
+    final notesCtrl = TextEditingController(text: item.notes);
+    String? err;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('编辑基本信息'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: '物品名称（必填）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: categoryCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '类别（选填）',
+                      hintText: '例如：家电、家具、主材',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: quantityCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: '数量',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: '备注（选填）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      err!,
+                      style: Theme.of(ctx).textTheme.bodySmall
+                          ?.copyWith(color: Theme.of(ctx).colorScheme.error),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final name = nameCtrl.text.trim();
+                if (name.isEmpty || name.runes.length > 160) {
+                  setDialogState(() => err = '请填写 1 至 160 字的物品名称');
+                  return;
+                }
+                final quantity = int.tryParse(quantityCtrl.text.trim());
+                if (quantity == null || quantity < 1) {
+                  setDialogState(() => err = '数量需为大于等于 1 的整数');
+                  return;
+                }
+                final fields = <String, dynamic>{
+                  'name': name,
+                  'category': categoryCtrl.text.trim(),
+                  'quantity': quantity,
+                  'notes': notesCtrl.text.trim(),
+                };
+                try {
+                  await ref
+                      .read(itemControllerProvider.notifier)
+                      .updateItem(
+                        itemId: item.id,
+                        expectedRevision: item.revision,
+                        fields: fields,
+                      );
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                } on AppError catch (e) {
+                  if (e.isConflict && ctx.mounted) {
+                    await ref
+                        .read(itemControllerProvider.notifier)
+                        .loadDetail(item.id, silent: true);
+                    setDialogState(() => err = '物品刚被家人更新，已刷新，请核对后重试。');
+                  } else {
+                    setDialogState(() => err = e.message);
+                  }
+                }
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+    categoryCtrl.dispose();
+    quantityCtrl.dispose();
+    notesCtrl.dispose();
+  }
+
+  Future<bool> _confirmDelete(
+    BuildContext context, {
+    required String title,
+    required String content,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _deleteItem(BuildContext context, WidgetRef ref) async {
+    final ok = await _confirmDelete(
+      context,
+      title: '删除物品「${item.name}」？',
+      content: '删除后不可恢复，候选、报价与交底卡一并删除；已记付款保留。',
+    );
+    if (!ok || !context.mounted) return;
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final canPop = ModalRoute.of(context)?.canPop ?? false;
+    try {
+      await ref.read(itemControllerProvider.notifier).deleteItem(item.id);
+      messenger.showSnackBar(const SnackBar(content: Text('已删除物品')));
+      if (canPop) navigator.pop();
+    } on AppError catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _deleteCandidate(
+    BuildContext context,
+    WidgetRef ref,
+    CandidateModel cand,
+  ) async {
+    final ok = await _confirmDelete(
+      context,
+      title: '删除候选型号「${cand.displayTitle}」？',
+      content: '删除后不可恢复，报价与关联记录一并删除。',
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await ref
+          .read(itemControllerProvider.notifier)
+          .deleteCandidate(itemId: item.id, candidateId: cand.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已删除候选型号')));
+      }
+    } on AppError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+  }
+
+  Future<void> _deleteQuote(
+    BuildContext context,
+    WidgetRef ref,
+    CandidateModel cand,
+    CandidateQuote quote,
+  ) async {
+    final ok = await _confirmDelete(
+      context,
+      title: '删除这条报价？',
+      content: '将删除 ${formatYuanFromCents(quote.priceCents)} 的报价，不可恢复。',
+    );
+    if (!ok || !context.mounted) return;
+    try {
+      await ref
+          .read(itemControllerProvider.notifier)
+          .deleteQuote(
+            itemId: item.id,
+            candidateId: cand.id,
+            quoteId: quote.id,
+          );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已删除报价')));
+      }
+    } on AppError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
   }
 
   Future<void> _selectCandidate(
@@ -301,7 +529,7 @@ class ItemDetailView extends ConsumerWidget {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('型号刚被家人修改'),
-            content: const Text('其他成员刚更新了这件物品的选定型号，已为你加载最新内容，请确认后再决定是否切换。'),
+            content: const Text('选定型号刚被家人更新，已刷新，请重新确认。'),
             actions: [
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(),
@@ -376,28 +604,20 @@ class ItemDetailView extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: brandCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '品牌（选填）',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: modelCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '型号（必填）',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
+                  TextField(
+                    controller: brandCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '品牌（选填）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: modelCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '型号（必填）',
+                      border: OutlineInputBorder(),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -431,7 +651,8 @@ class ItemDetailView extends ConsumerWidget {
                     controller: installCtrl,
                     maxLines: 2,
                     decoration: const InputDecoration(
-                      labelText: '安装要求（开门、散热、上下水、插座等）',
+                      labelText: '安装要求（选填）',
+                      hintText: '开门、散热、上下水、插座等',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -541,7 +762,7 @@ class ItemDetailView extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('候选报价仅用于比选参考，不会记入账本支出。'),
+                const Text('候选报价仅用于比选，不记入账本。'),
                 const SizedBox(height: 12),
                 TextField(
                   controller: priceCtrl,
@@ -635,7 +856,7 @@ class ItemDetailView extends ConsumerWidget {
     final records = ref.read(recordControllerProvider).records;
     if (records.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('当前项目还没有现场记录，先去随手拍记一条吧')));
+          .showSnackBar(const SnackBar(content: Text('还没有现场记录，请先在「记录」页添加。')));
       return;
     }
     await showDialog<void>(
@@ -648,7 +869,7 @@ class ItemDetailView extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('关联不会复制原照片，也不会生成支出。'),
+                const Text('关联不会复制照片，也不记支出。'),
                 const SizedBox(height: 10),
                 for (final r in records)
                   ListTile(
@@ -703,12 +924,13 @@ class ItemDetailView extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('交底卡仅包含型号、毫米尺寸与安装要求，默认隐藏价格、预算、住址和订单信息。'),
+              const Text('交底卡只含型号、毫米尺寸和安装要求，不含价格与住址。'),
               const SizedBox(height: 12),
               TextField(
                 controller: recipientCtrl,
                 decoration: const InputDecoration(
-                  labelText: '接收人（例如：定制设计师、水电师傅）',
+                  labelText: '接收人（选填）',
+                  hintText: '例如：定制设计师、水电师傅',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -798,7 +1020,7 @@ class ItemDetailView extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '已隐藏价格、预算、住址与订单信息，可直接发给定制或施工方核对。',
+                  '已隐藏价格、预算、住址与订单信息，可直接发送核对。',
                   style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
                     color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                   ),
@@ -886,6 +1108,7 @@ class ItemDetailView extends ConsumerWidget {
             Chip(label: Text(itemPlanStatusLabel(item.planStatus))),
             if (item.roomName.isNotEmpty) Chip(label: Text(item.roomName)),
             if (item.category.isNotEmpty) Chip(label: Text(item.category)),
+            if (item.quantity != 1) Chip(label: Text('数量 × ${item.quantity}')),
           ],
         ),
         const SizedBox(height: 12),
@@ -929,15 +1152,21 @@ class ItemDetailView extends ConsumerWidget {
 
         // 快捷操作栏
         Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: 0,
+          runSpacing: 0,
           children: [
-            FilledButton.tonalIcon(
+            IconButton(
+              tooltip: '状态与价格',
               onPressed: () => _editItemStatusAndPrice(context, ref),
               icon: const Icon(Icons.edit_outlined),
-              label: const Text('状态与价格'),
             ),
-            FilledButton.tonalIcon(
+            IconButton(
+              tooltip: '基本信息',
+              onPressed: () => _editItemBasicInfo(context, ref),
+              icon: const Icon(Icons.edit_note),
+            ),
+            IconButton(
+              tooltip: '记一笔',
               onPressed: () => showAddTransactionDialog(
                 context,
                 ref,
@@ -945,14 +1174,14 @@ class ItemDetailView extends ConsumerWidget {
                 initialCategory: item.category,
               ),
               icon: const Icon(Icons.payments_outlined),
-              label: const Text('记一笔'),
             ),
-            OutlinedButton.icon(
+            IconButton(
+              tooltip: '添加候选',
               onPressed: () => _showCandidateDialog(context, ref),
               icon: const Icon(Icons.add),
-              label: const Text('添加候选'),
             ),
-            OutlinedButton.icon(
+            IconButton(
+              tooltip: '关联现场记录',
               onPressed: () => _linkRecordDialog(
                 context,
                 ref,
@@ -960,12 +1189,16 @@ class ItemDetailView extends ConsumerWidget {
                 targetId: item.id,
               ),
               icon: const Icon(Icons.link),
-              label: const Text('关联现场记录'),
             ),
-            OutlinedButton.icon(
+            IconButton(
+              tooltip: '生成安装交底卡',
               onPressed: () => _generateHandoffDialog(context, ref),
               icon: const Icon(Icons.assignment_outlined),
-              label: const Text('生成安装交底卡'),
+            ),
+            IconButton(
+              tooltip: '删除物品',
+              onPressed: () => _deleteItem(context, ref),
+              icon: Icon(Icons.delete_outline, color: cs.error),
             ),
           ],
         ),
@@ -975,33 +1208,44 @@ class ItemDetailView extends ConsumerWidget {
         const SizedBox(height: 8),
         if (item.candidates.isEmpty)
           Text(
-            '还没有候选型号。点击「添加候选」录入型号、报价与毫米尺寸，便于家人横向比较。',
+            '暂无候选型号，点上方 + 添加型号、报价和尺寸。',
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           )
         else
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final cand in item.candidates)
-                SizedBox(
-                  width: 340,
-                  child: _CandidateCard(
-                    candidate: cand,
-                    isSelected: item.selectedCandidateId == cand.id,
-                    onSelect: () => _selectCandidate(context, ref, cand),
-                    onEdit: () =>
-                        _showCandidateDialog(context, ref, editing: cand),
-                    onAddQuote: () => _addQuoteDialog(context, ref, cand),
-                    onLinkRecord: () => _linkRecordDialog(
-                      context,
-                      ref,
-                      targetType: 'candidate',
-                      targetId: cand.id,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth >= 600;
+              final cardWidth = twoCols
+                  ? (constraints.maxWidth - 12) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final cand in item.candidates)
+                    SizedBox(
+                      width: cardWidth,
+                      child: _CandidateCard(
+                        candidate: cand,
+                        isSelected: item.selectedCandidateId == cand.id,
+                        onSelect: () => _selectCandidate(context, ref, cand),
+                        onEdit: () =>
+                            _showCandidateDialog(context, ref, editing: cand),
+                        onAddQuote: () => _addQuoteDialog(context, ref, cand),
+                        onDeleteQuote: (q) =>
+                            _deleteQuote(context, ref, cand, q),
+                        onLinkRecord: () => _linkRecordDialog(
+                          context,
+                          ref,
+                          targetType: 'candidate',
+                          targetId: cand.id,
+                        ),
+                        onDelete: () => _deleteCandidate(context, ref, cand),
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
 
         const Divider(height: 28),
@@ -1009,7 +1253,7 @@ class ItemDetailView extends ConsumerWidget {
         const SizedBox(height: 8),
         if (item.handoffs.isEmpty)
           Text(
-            '尚未生成交底卡。确认型号和尺寸后，可一键生成不含价格和住址的安装卡发给施工或定制方。',
+            '暂无交底卡，选定型号和尺寸后可生成安装卡。',
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           )
         else
@@ -1093,7 +1337,9 @@ class _CandidateCard extends StatelessWidget {
     required this.onSelect,
     required this.onEdit,
     required this.onAddQuote,
+    required this.onDeleteQuote,
     required this.onLinkRecord,
+    required this.onDelete,
   });
 
   final CandidateModel candidate;
@@ -1101,7 +1347,9 @@ class _CandidateCard extends StatelessWidget {
   final VoidCallback onSelect;
   final VoidCallback onEdit;
   final VoidCallback onAddQuote;
+  final void Function(CandidateQuote quote) onDeleteQuote;
   final VoidCallback onLinkRecord;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -1148,12 +1396,26 @@ class _CandidateCard extends StatelessWidget {
             ],
             if (candidate.quotes.isNotEmpty) ...[
               const SizedBox(height: 8),
-              for (final q in candidate.quotes.take(3))
-                Text(
-                  '报价 ${formatYuanFromCents(q.priceCents)}'
-                  '${q.channel.isNotEmpty ? ' · ${q.channel}' : ''}'
-                  '${q.quotedDate.isNotEmpty ? '（${q.quotedDate}）' : ''}',
-                  style: tt.bodySmall,
+              for (final q in candidate.quotes)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '报价 ${formatYuanFromCents(q.priceCents)}'
+                        '${q.channel.isNotEmpty ? ' · ${q.channel}' : ''}'
+                        '${q.quotedDate.isNotEmpty ? '（${q.quotedDate}）' : ''}',
+                        style: tt.bodySmall,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '删除报价',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(),
+                      padding: const EdgeInsets.all(4),
+                      onPressed: () => onDeleteQuote(q),
+                      icon: const Icon(Icons.delete_outline, size: 16),
+                    ),
+                  ],
                 ),
             ],
             if (candidate.linkedRecords.isNotEmpty) ...[
@@ -1197,6 +1459,13 @@ class _CandidateCard extends StatelessWidget {
                   onPressed: onLinkRecord,
                   child: const Text('关联记录'),
                 ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: onDelete,
+                  child: const Text('删除'),
+                ),
               ],
             ),
           ],
@@ -1221,43 +1490,49 @@ class _MmTripleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 64, child: Text(label)),
-        Expanded(
-          child: TextField(
-            controller: w,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: '宽',
-              isDense: true,
-              border: OutlineInputBorder(),
+        Text(label, style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: w,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '宽',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: TextField(
-            controller: d,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: '深',
-              isDense: true,
-              border: OutlineInputBorder(),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                controller: d,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '深',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: TextField(
-            controller: h,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: '高',
-              isDense: true,
-              border: OutlineInputBorder(),
+            const SizedBox(width: 6),
+            Expanded(
+              child: TextField(
+                controller: h,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '高',
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );

@@ -353,12 +353,12 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                 children: [
                   if (issues > 0)
                     Text(
-                      '有 $issues 条异常草稿已单独保留，可在记录页查看。',
+                      '有 $issues 条异常草稿，可在记录页查看。',
                       style: tt.bodyMedium?.copyWith(color: cs.error),
                     ),
                   if (_saveFailed) ...[
                     Text(
-                      '照片或文字未完整保存，请检查本机空间，暂时不要离开。',
+                      '内容未完整保存，请检查本机空间，暂时别离开。',
                       style: tt.bodyMedium?.copyWith(color: cs.error),
                     ),
                     TextButton(
@@ -371,8 +371,8 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
                         activeProject.isFamilyMember
-                            ? '当前项目：${activeProject.name}（${_shareWithExternal ? '施工方与访客可见' : '仅家庭成员可见'}）'
-                            : '当前项目：${activeProject.name}（施工协作记录将对项目成员共享）',
+                            ? '项目：${activeProject.name} · ${_shareWithExternal ? '施工方与访客可见' : '仅家人可见'}'
+                            : '项目：${activeProject.name} · 对项目成员共享',
                         style: tt.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -447,55 +447,63 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                               _saveDraft();
                             },
                       title: const Text('共享给施工方与访客'),
-                      subtitle: const Text('关闭时仅家庭成员可见，开启后可用于验收留证或工地交底'),
+                      subtitle: const Text('关闭仅家人可见，开启后用于验收留证或交底'),
                     ),
                   ],
                   if (_showOptionalMeta) ...[
                     const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      children: [
-                        SizedBox(
-                          width: 210,
-                          child: TextField(
-                            enabled: !_submitting,
-                            controller: _roomController,
-                            onChanged: (_) => _saveDraft(),
-                            decoration: const InputDecoration(
-                              labelText: '房间（选填）',
-                              hintText: '例如：餐厅、主卧',
-                              border: OutlineInputBorder(),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final wide = constraints.maxWidth >= 654;
+                        final fieldWidth = wide
+                            ? (constraints.maxWidth - 24) / 3
+                            : constraints.maxWidth;
+                        return Wrap(
+                          spacing: 12,
+                          runSpacing: 12,
+                          children: [
+                            SizedBox(
+                              width: fieldWidth,
+                              child: TextField(
+                                enabled: !_submitting,
+                                controller: _roomController,
+                                onChanged: (_) => _saveDraft(),
+                                decoration: const InputDecoration(
+                                  labelText: '房间（选填）',
+                                  hintText: '例如：餐厅、主卧',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 210,
-                          child: TextField(
-                            enabled: !_submitting,
-                            controller: _wallController,
-                            onChanged: (_) => _saveDraft(),
-                            decoration: const InputDecoration(
-                              labelText: '墙面（选填）',
-                              hintText: '例如：北墙、电视墙',
-                              border: OutlineInputBorder(),
+                            SizedBox(
+                              width: fieldWidth,
+                              child: TextField(
+                                enabled: !_submitting,
+                                controller: _wallController,
+                                onChanged: (_) => _saveDraft(),
+                                decoration: const InputDecoration(
+                                  labelText: '墙面（选填）',
+                                  hintText: '例如：北墙、电视墙',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 210,
-                          child: TextField(
-                            enabled: !_submitting,
-                            controller: _stageController,
-                            onChanged: (_) => _saveDraft(),
-                            decoration: const InputDecoration(
-                              labelText: '施工阶段（选填）',
-                              hintText: '例如：水电、防水、定制',
-                              border: OutlineInputBorder(),
+                            SizedBox(
+                              width: fieldWidth,
+                              child: TextField(
+                                enabled: !_submitting,
+                                controller: _stageController,
+                                onChanged: (_) => _saveDraft(),
+                                decoration: const InputDecoration(
+                                  labelText: '施工阶段（选填）',
+                                  hintText: '例如：水电、防水、定制',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ],
+                          ],
+                        );
+                      },
                     ),
                   ],
                   if (_files.isNotEmpty) ...[
@@ -542,7 +550,7 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '返回时会自动保留当前草稿；网络不好时会先暂存在本机，恢复后可一键重发。',
+                    '返回会自动保存草稿；断网时暂存本机，可稍后重发。',
                     style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ],

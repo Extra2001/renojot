@@ -28,10 +28,13 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.POST("/projects/{id}/items", handleCreateItem)
 	authed.GET("/projects/{id}/items/{itemId}", handleGetItem)
 	authed.PATCH("/projects/{id}/items/{itemId}", handleUpdateItem)
+	authed.DELETE("/projects/{id}/items/{itemId}", handleDeleteItem)
 
 	authed.POST("/projects/{id}/items/{itemId}/candidates", handleCreateCandidate)
 	authed.PATCH("/projects/{id}/items/{itemId}/candidates/{candId}", handleUpdateCandidate)
+	authed.DELETE("/projects/{id}/items/{itemId}/candidates/{candId}", handleDeleteCandidate)
 	authed.POST("/projects/{id}/items/{itemId}/candidates/{candId}/quotes", handleCreateQuote)
+	authed.DELETE("/projects/{id}/items/{itemId}/candidates/{candId}/quotes/{quoteId}", handleDeleteQuote)
 
 	authed.POST("/projects/{id}/items/{itemId}/handoffs", handleCreateHandoff)
 	authed.PATCH("/projects/{id}/items/{itemId}/handoffs/{handoffId}", handleUpdateHandoffStatus)
@@ -676,6 +679,152 @@ func handleCreateQuote(e *core.RequestEvent) error {
 	}
 
 	return e.JSON(http.StatusCreated, serializeQuote(q))
+}
+
+func handleDeleteItem(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	itemID := e.Request.PathValue("itemId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	errNotFound := errors.New("not_found")
+	err := e.App.RunInTransaction(func(txApp core.App) error {
+		rec, err := txApp.FindRecordById("items", itemID)
+		if err != nil || rec.GetString("project") != projectID {
+			return errNotFound
+		}
+		cands, err := txApp.FindAllRecords("candidates", dbx.HashExp{"project": projectID, "item": itemID})
+		if err != nil {
+			return err
+		}
+		candIDs := make(map[string]bool, len(cands))
+		for _, c := range cands {
+			candIDs[c.Id] = true
+		}
+		links, err := txApp.FindAllRecords("record_links", dbx.HashExp{"project": projectID})
+		if err != nil {
+			return err
+		}
+		for _, link := range links {
+			tt := link.GetString("targetType")
+			tid := link.GetString("targetId")
+			if (tt == "item" && tid == itemID) || (tt == "candidate" && candIDs[tid]) {
+				if err := txApp.Delete(link); err != nil {
+					return err
+				}
+			}
+		}
+		tasks, err := txApp.FindAllRecords("tasks", dbx.HashExp{"project": projectID, "relatedItemId": itemID})
+		if err != nil {
+			return err
+		}
+		for _, task := range tasks {
+			task.Set("relatedItemId", "")
+			if err := txApp.Save(task); err != nil {
+				return err
+			}
+		}
+		return txApp.Delete(rec)
+	})
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return e.NotFoundError("物品不存在或无权访问", nil)
+		}
+		return e.InternalServerError("删除物品失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": itemID})
+}
+
+func handleDeleteCandidate(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	itemID := e.Request.PathValue("itemId")
+	candID := e.Request.PathValue("candId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	errNotFound := errors.New("not_found")
+	err := e.App.RunInTransaction(func(txApp core.App) error {
+		itemRec, err := txApp.FindRecordById("items", itemID)
+		if err != nil || itemRec.GetString("project") != projectID {
+			return errNotFound
+		}
+		cand, err := txApp.FindRecordById("candidates", candID)
+		if err != nil || cand.GetString("project") != projectID || cand.GetString("item") != itemID {
+			return errNotFound
+		}
+		links, err := txApp.FindAllRecords("record_links", dbx.HashExp{
+			"project":    projectID,
+			"targetType": "candidate",
+			"targetId":   candID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, link := range links {
+			if err := txApp.Delete(link); err != nil {
+				return err
+			}
+		}
+		handoffs, err := txApp.FindRecordsByFilter(
+			"handoffs",
+			"project = {:project} && candidate = {:cand}",
+			"-created",
+			200,
+			0,
+			dbx.Params{"project": projectID, "cand": candID},
+		)
+		if err != nil {
+			return err
+		}
+		for _, h := range handoffs {
+			h.Set("candidate", "")
+			if err := txApp.Save(h); err != nil {
+				return err
+			}
+		}
+		if err := txApp.Delete(cand); err != nil {
+			return err
+		}
+		if itemRec.GetString("selectedCandidateId") == candID {
+			itemRec.Set("selectedCandidateId", "")
+			if itemRec.GetString("progress") == "decided" {
+				itemRec.Set("progress", "comparing")
+			}
+			itemRec.Set("revision", itemRec.GetInt("revision")+1)
+			if err := txApp.Save(itemRec); err != nil {
+				return err
+			}
+			if err := markHandoffsNeedsReconfirm(txApp, projectID, itemID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errNotFound) || errors.Is(err, sql.ErrNoRows) {
+			return e.NotFoundError("候选型号不存在或无权访问", nil)
+		}
+		return e.InternalServerError("删除候选型号失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": candID})
+}
+
+func handleDeleteQuote(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	itemID := e.Request.PathValue("itemId")
+	candID := e.Request.PathValue("candId")
+	quoteID := e.Request.PathValue("quoteId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	q, err := e.App.FindRecordById("quotes", quoteID)
+	if err != nil || q.GetString("project") != projectID || q.GetString("item") != itemID || q.GetString("candidate") != candID {
+		return e.NotFoundError("报价不存在或无权访问", nil)
+	}
+	if err := e.App.Delete(q); err != nil {
+		return e.InternalServerError("删除报价失败", err)
+	}
+	return e.JSON(http.StatusOK, map[string]any{"deletedId": quoteID})
 }
 
 type createHandoffReq struct {

@@ -41,7 +41,7 @@ class _QuotaDialogState extends ConsumerState<_QuotaDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('附件存储容量 · ${widget.projectName}'),
+      title: const Text('附件存储容量'),
       content: SizedBox(
         width: 380,
         child: _error != null
@@ -55,13 +55,20 @@ class _QuotaDialogState extends ConsumerState<_QuotaDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(
+                    widget.projectName,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   LinearProgressIndicator(value: _quota!.ratio),
                   const SizedBox(height: 12),
                   Text(
                     '已使用：${_formatBytes(_quota!.usedBytes)} / ${_formatBytes(_quota!.limitBytes)}',
                   ),
                   const SizedBox(height: 4),
-                  Text('当前共有 ${_quota!.fileCount} 个受保护附件文件'),
+                  Text('共 ${_quota!.fileCount} 个附件文件'),
                 ],
               ),
       ),
@@ -110,28 +117,32 @@ class _AuditLogsDialogState extends ConsumerState<_AuditLogsDialog> {
       title: const Text('关键操作记录'),
       content: SizedBox(
         width: 460,
-        height: 360,
-        child: _error != null
-            ? Center(child: Text(_error!))
-            : _items == null
-            ? const Center(child: CircularProgressIndicator())
-            : _items!.isEmpty
-            ? const Center(child: Text('暂无关键操作记录'))
-            : ListView.separated(
-                itemCount: _items!.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final log = _items![i];
-                  return ListTile(
-                    dense: true,
-                    title: Text('${log.actorName} · ${log.actionLabel}'),
-                    subtitle: Text(
-                      '${log.detail}\n${formatLocalDateTime(log.created)}',
-                    ),
-                    isThreeLine: true,
-                  );
-                },
-              ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+          ),
+          child: _error != null
+              ? Center(child: Text(_error!))
+              : _items == null
+              ? const Center(child: CircularProgressIndicator())
+              : _items!.isEmpty
+              ? const Center(child: Text('暂无关键操作记录'))
+              : ListView.separated(
+                  itemCount: _items!.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final log = _items![i];
+                    return ListTile(
+                      dense: true,
+                      title: Text('${log.actorName} · ${log.actionLabel}'),
+                      subtitle: Text(
+                        '${log.detail}\n${formatLocalDateTime(log.created)}',
+                      ),
+                      isThreeLine: true,
+                    );
+                  },
+                ),
+        ),
       ),
       actions: [
         FilledButton(

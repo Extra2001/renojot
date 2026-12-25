@@ -311,7 +311,7 @@ class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('请输入注册时使用的邮箱，系统将按当前环境配置发送或引导密码重置。'),
+                  const Text('请输入注册邮箱，按提示重置密码。'),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _emailCtrl,

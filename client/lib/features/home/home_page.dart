@@ -1,13 +1,10 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/money_format.dart';
 import 'package:renojot/features/finance/add_transaction_dialog.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/items_page.dart';
-import 'package:renojot/features/projects/join_invite_dialog.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
@@ -18,63 +15,6 @@ import 'package:renojot/features/site/site_page.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
-
-  Future<void> _quickCreateInvite(
-    BuildContext context,
-    WidgetRef ref, {
-    required String role,
-    required String roleLabel,
-  }) async {
-    try {
-      final inv = await ref
-          .read(projectControllerProvider.notifier)
-          .createInvitation(role: role);
-      final code = inv.code ?? '';
-      if (!context.mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('$roleLabel邀请码'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('该邀请码 24 小时内有效、单次使用，仅在此刻显示一次：'),
-                const SizedBox(height: 12),
-                SelectableText(
-                  code,
-                  style: Theme.of(ctx).textTheme.headlineSmall,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('关闭'),
-            ),
-            FilledButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: code));
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx)
-                      .showSnackBar(const SnackBar(content: Text('已复制邀请码')));
-                }
-              },
-              icon: const Icon(Icons.copy),
-              label: const Text('复制邀请码'),
-            ),
-          ],
-        ),
-      );
-    } on AppError catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -274,10 +214,11 @@ class HomePage extends ConsumerWidget {
                   ),
                 ],
                 const SizedBox(height: 16),
-                // 快捷操作入口（严格按角色权限显隐）
+                // 常用操作（严格按角色权限显隐）
                 Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (canWrite)
                       FilledButton.icon(
@@ -294,18 +235,19 @@ class HomePage extends ConsumerWidget {
                         ),
                       ),
                     if (isFamily) ...[
-                      FilledButton.tonalIcon(
+                      IconButton.filledTonal(
+                        tooltip: '记一笔',
                         onPressed: () => showAddTransactionDialog(context, ref),
                         icon: const Icon(Icons.payments_outlined),
-                        label: const Text('记一笔'),
                       ),
-                      FilledButton.tonalIcon(
+                      IconButton.filledTonal(
+                        tooltip: '加物品',
                         onPressed: () => showCreateItemDialog(context, ref),
                         icon: const Icon(Icons.add_shopping_cart_outlined),
-                        label: const Text('加物品'),
                       ),
                     ],
-                    FilledButton.tonalIcon(
+                    IconButton.outlined(
+                      tooltip: '施工与验收',
                       onPressed: () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -314,23 +256,6 @@ class HomePage extends ConsumerWidget {
                         );
                       },
                       icon: const Icon(Icons.fact_check_outlined),
-                      label: const Text('施工与验收'),
-                    ),
-                    if (activeProject?.isOwner == true)
-                      OutlinedButton.icon(
-                        onPressed: () => _quickCreateInvite(
-                          context,
-                          ref,
-                          role: 'family_admin',
-                          roleLabel: '家庭管理员',
-                        ),
-                        icon: const Icon(Icons.person_add_alt_1_outlined),
-                        label: const Text('邀请家人'),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: () => showJoinInviteDialog(context, ref),
-                      icon: const Icon(Icons.key_outlined),
-                      label: const Text('加入其他项目'),
                     ),
                   ],
                 ),
@@ -389,14 +314,27 @@ class HomePage extends ConsumerWidget {
                   const SizedBox(height: 16),
                   Card.outlined(
                     color: cs.errorContainer.withValues(alpha: 0.35),
-                    child: ListTile(
-                      leading: Icon(Icons.cloud_off_outlined, color: cs.error),
-                      title: Text('有 ${pending.length} 条记录暂未发出'),
-                      subtitle: const Text('网络恢复后，可到「记录」页一键重发'),
-                      trailing: TextButton(
-                        onPressed: () => context.go('/records'),
-                        child: const Text('去重发'),
-                      ),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.cloud_off_outlined,
+                            color: cs.error,
+                          ),
+                          title: Text('有 ${pending.length} 条记录暂未发出'),
+                          subtitle: const Text('网络恢复后，可在「记录」页重发'),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () => context.go('/records'),
+                              child: const Text('去重发'),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -426,27 +364,11 @@ class HomePage extends ConsumerWidget {
                           Text('还没有装修现场记录', style: tt.titleSmall),
                           const SizedBox(height: 6),
                           Text(
-                            canWrite
-                                ? '逛建材市场或跑工地时，拍一张照片或记一句话，项目成员会及时看到。'
-                                : '当前暂无共享给访客的施工记录。',
+                            canWrite ? '拍张照片或记一句话，家人就能看到。' : '当前暂无共享给访客的施工记录。',
                             style: tt.bodyMedium?.copyWith(
                               color: cs.onSurfaceVariant,
                             ),
                           ),
-                          if (canWrite) ...[
-                            const SizedBox(height: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => const ComposeRecordPage(),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.add_a_photo_outlined),
-                              label: const Text('去记第一条'),
-                            ),
-                          ],
                         ],
                       ),
                     ),

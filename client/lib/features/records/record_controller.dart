@@ -65,7 +65,7 @@ class RecordController extends Notifier<RecordListState> {
       }
     } catch (_) {
       if (token == _epoch) {
-        state = state.copyWith(draftError: '本机草稿或附件读取失败，已停止写入以保护原件。');
+        state = state.copyWith(draftError: '本机草稿读取失败，已停止写入以保护原件。');
       }
     }
   }
@@ -343,11 +343,7 @@ class RecordController extends Notifier<RecordListState> {
         try {
           await ref.read(offlineQueueStoreProvider).enqueue(uid, pending);
         } catch (_) {
-          return (
-            synced: false,
-            queued: false,
-            error: '未能保存全部内容，请勿离开。请检查本机空间后重试。',
-          );
+          return (synced: false, queued: false, error: '未完整保存，请检查本机空间后重试。');
         }
         if (token != _epoch) {
           return (synced: false, queued: true, error: '已保存至原项目待发列表');
@@ -360,7 +356,7 @@ class RecordController extends Notifier<RecordListState> {
           pendingDrafts: nextPending,
           composeDraft: const ComposeDraft(),
         );
-        return (synced: false, queued: true, error: '当前网络不太稳定，已暂存在本机，恢复后可一键重发');
+        return (synced: false, queued: true, error: '网络不稳，已暂存本机，恢复后可重发');
       }
       return (synced: false, queued: false, error: e.message);
     }
@@ -393,7 +389,7 @@ class RecordController extends Notifier<RecordListState> {
       } catch (_) {
         throw const AppError(
           kind: AppErrorKind.validation,
-          message: '本机记录或附件无法读取或校验失败，未发送。请检查原件后重试。',
+          message: '本机记录或附件校验失败，未发送，请检查后重试。',
         );
       }
       if (token != _epoch) return '项目已切换';
@@ -505,6 +501,7 @@ class RecordController extends Notifier<RecordListState> {
     String? content,
     String? appendNote,
     String? roomName,
+    String? wallLabel,
     String? stageName,
   }) async {
     final projectId = state.projectId;
@@ -521,6 +518,7 @@ class RecordController extends Notifier<RecordListState> {
           content: content,
           appendNote: appendNote,
           roomName: roomName,
+          wallLabel: wallLabel,
           stageName: stageName,
         );
     if (generation == _epoch) _upsertRecord(updated);
@@ -549,6 +547,40 @@ class RecordController extends Notifier<RecordListState> {
         .getProtectedFileToken();
     if (generation != _epoch) return updated;
     state = state.copyWith(fileToken: token);
+    if (generation == _epoch) _upsertRecord(updated);
+    return updated;
+  }
+
+  Future<void> deleteRecord(String recordId) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    final generation = _epoch;
+    await ref
+        .read(recordRepositoryProvider)
+        .deleteRecord(projectId: projectId, recordId: recordId);
+    if (generation != _epoch) return;
+    state = state.copyWith(
+      records: state.records.where((r) => r.id != recordId).toList(),
+      clearSelectedRecord: state.selectedRecordId == recordId,
+    );
+  }
+
+  Future<SiteRecord> deleteAttachment({
+    required String recordId,
+    required String attachmentId,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '未选择项目');
+    }
+    final generation = _epoch;
+    final updated = await ref
+        .read(recordRepositoryProvider)
+        .deleteAttachment(
+          projectId: projectId,
+          recordId: recordId,
+          attachmentId: attachmentId,
+        );
     if (generation == _epoch) _upsertRecord(updated);
     return updated;
   }

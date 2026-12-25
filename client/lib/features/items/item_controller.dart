@@ -208,6 +208,22 @@ class ItemController extends Notifier<ItemListState> {
     return updated;
   }
 
+  Future<void> deleteItem(String itemId) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .deleteItem(projectId: projectId, itemId: itemId);
+    if (state.selectedItemId == itemId) {
+      state = state.copyWith(
+        clearSelectedItem: true,
+        clearSelectedDetail: true,
+      );
+    }
+    await refresh(projectId: projectId, silent: true);
+    await ref.read(financeControllerProvider.notifier).refresh(silent: true);
+  }
+
   Future<void> addCandidate({
     required String itemId,
     required Map<String, dynamic> payload,
@@ -246,6 +262,23 @@ class ItemController extends Notifier<ItemListState> {
     await refresh(projectId: projectId, silent: true);
   }
 
+  Future<void> deleteCandidate({
+    required String itemId,
+    required String candidateId,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .deleteCandidate(
+          projectId: projectId,
+          itemId: itemId,
+          candidateId: candidateId,
+        );
+    await loadDetail(itemId, silent: true);
+    await refresh(projectId: projectId, silent: true);
+  }
+
   Future<void> addQuote({
     required String itemId,
     required String candidateId,
@@ -266,6 +299,24 @@ class ItemController extends Notifier<ItemListState> {
           channel: channel,
           quotedDate: quotedDate,
           notes: notes,
+        );
+    await loadDetail(itemId, silent: true);
+  }
+
+  Future<void> deleteQuote({
+    required String itemId,
+    required String candidateId,
+    required String quoteId,
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(itemRepositoryProvider)
+        .deleteQuote(
+          projectId: projectId,
+          itemId: itemId,
+          candidateId: candidateId,
+          quoteId: quoteId,
         );
     await loadDetail(itemId, silent: true);
   }

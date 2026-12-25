@@ -71,7 +71,7 @@ class _CreateProjectDialogState extends State<_CreateProjectDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('只需填写项目名称即可开始，预算、房间和施工阶段后续再补充。'),
+            const Text('只填项目名称即可创建，其余可后补。'),
             const SizedBox(height: 16),
             TextField(
               controller: _controller,

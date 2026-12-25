@@ -295,6 +295,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('M3 家庭成员在 360px 窄屏进入各主导航与施工页无溢出', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(tester, prefs, const Size(360, 800), 1.5);
+
+    for (final tab in ['物品', '记录', '账本', '我的']) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      if (tab == '物品') {
+        expect(find.text('加物品'), findsOneWidget);
+      } else if (tab == '记录') {
+        expect(find.text('随手拍'), findsOneWidget);
+      } else if (tab == '账本') {
+        expect(find.byTooltip('新增合同'), findsOneWidget);
+        expect(find.byTooltip('调整预算上限'), findsOneWidget);
+      }
+    }
+    expect(find.byTooltip('输入邀请码'), findsOneWidget);
+    expect(find.byTooltip('新建项目'), findsOneWidget);
+    expect(find.byTooltip('重命名项目'), findsOneWidget);
+    expect(find.byTooltip('邀请成员'), findsOneWidget);
+    expect(find.text('重命名项目'), findsNothing);
+
+    await tester.tap(find.text('首页').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('施工与验收'));
+    await tester.pumpAndSettle();
+    expect(find.text('阶段'), findsOneWidget);
+    expect(find.text('验收'), findsOneWidget);
+    expect(find.textContaining('整改'), findsOneWidget);
+    expect(find.byTooltip('新增阶段'), findsOneWidget);
+    expect(find.text('加载常用 8 阶段'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('M3 宽屏 1280px 深色模式下物品、合同变更单与施工验收正常渲染', (tester) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConfig.prefThemeModeKey, 'dark');
@@ -310,6 +349,11 @@ void main() {
     await tester.tap(find.text('物品'));
     await tester.pumpAndSettle();
     expect(find.text('洗烘一体机'), findsWidgets);
+    await tester.tap(find.text('洗烘一体机').first);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('状态与价格'), findsOneWidget);
+    expect(find.byTooltip('基本信息'), findsOneWidget);
+    expect(find.byTooltip('删除物品'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.text('账本'));
@@ -318,6 +362,8 @@ void main() {
     expect(find.text('预计结余'), findsOneWidget);
     expect(find.text('整装施工合同'), findsOneWidget);
     expect(find.text('全屋水电升级大管径'), findsOneWidget);
+    expect(find.byTooltip('记合同付款'), findsOneWidget);
+    expect(find.byTooltip('发起变更单'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -341,10 +387,12 @@ void main() {
     expect(find.text('物品'), findsNothing);
     expect(find.text('账本'), findsNothing);
     expect(find.text('可用余额'), findsNothing);
-    expect(find.text('记一笔'), findsNothing);
-    expect(find.text('加物品'), findsNothing);
+    expect(find.byTooltip('记一笔'), findsNothing);
+    expect(find.byTooltip('加物品'), findsNothing);
     expect(find.text('随手拍'), findsOneWidget);
-    expect(find.text('施工与验收'), findsOneWidget);
+    expect(find.byTooltip('施工与验收'), findsOneWidget);
+    expect(find.text('邀请家人'), findsNothing);
+    expect(find.text('加入其他项目'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -365,9 +413,9 @@ void main() {
     expect(find.text('物品'), findsNothing);
     expect(find.text('账本'), findsNothing);
     expect(find.text('随手拍'), findsNothing);
-    expect(find.text('记一笔'), findsNothing);
-    expect(find.text('加物品'), findsNothing);
-    expect(find.text('施工与验收'), findsOneWidget);
+    expect(find.byTooltip('记一笔'), findsNothing);
+    expect(find.byTooltip('加物品'), findsNothing);
+    expect(find.byTooltip('施工与验收'), findsOneWidget);
 
     await tester.tap(find.text('记录'));
     await tester.pumpAndSettle();

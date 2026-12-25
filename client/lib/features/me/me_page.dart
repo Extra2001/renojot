@@ -42,7 +42,7 @@ class MePage extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('移除项目成员'),
-        content: Text('确定移除「${member.name}」吗？移除后，对方将无法再查看或编辑本项目的记录与照片。'),
+        content: Text('移除「${member.name}」后，对方将无法再查看或编辑本项目。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -102,21 +102,13 @@ class MePage extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '1. 数据归属：你在「新家记」中录入的预算、采购清单、账本流水、合同与现场照片均仅属于对应装修项目，默认仅家庭成员可见。',
-                ),
+                Text('1. 归属：预算、清单、账本和照片仅本项目家人可见。'),
                 SizedBox(height: 10),
-                Text(
-                  '2. 照片保护：所有上传的照片和 PDF 均受成员权限保护，不对外公开链接；成员被移除后，原有访问权限立即失效。',
-                ),
+                Text('2. 照片：照片与 PDF 仅成员可访问，移除成员后立即失效。'),
                 SizedBox(height: 10),
-                Text(
-                  '3. 外部协作隔离：邀请工长、设计师或访客时，对方仅能查看明确共享的施工与整改内容，无法查看家庭价格、预算、合同与私密笔记。',
-                ),
+                Text('3. 协作：外部成员仅见共享施工，不见价格与合同。'),
                 SizedBox(height: 10),
-                Text(
-                  '4. 随时带走与删除：家庭成员可随时导出表格（XLSX）或包含全部原图的完整档案包（ZIP）；项目所有者可随时转让或彻底删除项目，本人亦可验证密码后注销账号。',
-                ),
+                Text('4. 导出与删除：家人可导出表格或含原图档案；所有者可转让、删除项目，账号可验密注销。'),
               ],
             ),
           ),
@@ -152,6 +144,13 @@ class MePage extends ConsumerWidget {
         MediaQuery.textScalerOf(context).scale(14) > 18;
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    final cardRowHeight =
+        72 + Theme.of(context).visualDensity.baseSizeAdjustment.dy;
+    final themeLabel = switch (themeMode) {
+      ThemeMode.light => '浅色',
+      ThemeMode.dark => '深色',
+      ThemeMode.system => '系统',
+    };
 
     return Scaffold(
       appBar: AppBar(title: const Text('我的')),
@@ -184,21 +183,18 @@ class MePage extends ConsumerWidget {
               const SizedBox(height: 20),
 
               // 项目切换与管理
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              Row(
                 children: [
-                  Text('我的项目', style: tt.titleMedium),
-                  TextButton.icon(
+                  Expanded(child: Text('我的项目', style: tt.titleMedium)),
+                  IconButton(
+                    tooltip: '输入邀请码',
                     onPressed: () => showJoinInviteDialog(context, ref),
                     icon: const Icon(Icons.key_outlined),
-                    label: const Text('输入邀请码'),
                   ),
-                  FilledButton.tonalIcon(
+                  IconButton.filledTonal(
+                    tooltip: '新建项目',
                     onPressed: () => showCreateProjectDialog(context, ref),
                     icon: const Icon(Icons.add),
-                    label: const Text('新建项目'),
                   ),
                 ],
               ),
@@ -217,14 +213,22 @@ class MePage extends ConsumerWidget {
                         selected: p.id == activeProject?.id,
                         title: Text(p.name),
                         subtitle: Text(p.roleLabel),
-                        trailing: p.id == activeProject?.id
-                            ? (compact ? null : const Chip(label: Text('当前项目')))
-                            : TextButton(
-                                onPressed: () => ref
-                                    .read(projectControllerProvider.notifier)
-                                    .selectProject(p.id),
-                                child: const Text('切换'),
-                              ),
+                        onTap: p.id == activeProject?.id
+                            ? null
+                            : () => ref
+                                  .read(projectControllerProvider.notifier)
+                                  .selectProject(p.id),
+                        trailing: p.isOwner
+                            ? IconButton(
+                                tooltip: '重命名项目',
+                                onPressed: () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) =>
+                                      _RenameProjectDialog(project: p),
+                                ),
+                                icon: const Icon(Icons.edit_outlined),
+                              )
+                            : null,
                       ),
                   ],
                 ),
@@ -232,21 +236,23 @@ class MePage extends ConsumerWidget {
 
               if (activeProject != null) ...[
                 const SizedBox(height: 20),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
                   children: [
-                    Text('项目成员（${activeProject.name}）', style: tt.titleMedium),
+                    Expanded(
+                      child: Text(
+                        '项目成员（${activeProject.name}）',
+                        style: tt.titleMedium,
+                      ),
+                    ),
                     if (activeProject.canManageExternalMembers)
-                      FilledButton.tonalIcon(
+                      IconButton.filledTonal(
+                        tooltip: '邀请成员',
                         onPressed: () => _openCreateInvitationDialog(
                           context,
                           ref,
                           activeProject,
                         ),
-                        icon: const Icon(Icons.person_add_outlined),
-                        label: const Text('邀请成员'),
+                        icon: const Icon(Icons.person_add_alt_1_outlined),
                       ),
                   ],
                 ),
@@ -268,12 +274,13 @@ class MePage extends ConsumerWidget {
                           title: Text(m.isSelf ? '${m.name}（我）' : m.name),
                           subtitle: Text(m.roleLabel),
                           trailing: _canRemove(activeProject, m)
-                              ? TextButton(
+                              ? IconButton(
+                                  tooltip: '移除成员',
                                   onPressed: () =>
                                       _confirmRemoveMember(context, ref, m),
-                                  child: Text(
-                                    '移除',
-                                    style: TextStyle(color: cs.error),
+                                  icon: Icon(
+                                    Icons.person_remove_outlined,
+                                    color: cs.error,
                                   ),
                                 )
                               : null,
@@ -306,7 +313,8 @@ class MePage extends ConsumerWidget {
                               inv.isActive &&
                                   (activeProject.isOwner ||
                                       inv.role != 'family_admin')
-                              ? TextButton(
+                              ? IconButton(
+                                  tooltip: '撤销邀请码',
                                   onPressed: () async {
                                     try {
                                       await ref
@@ -332,10 +340,7 @@ class MePage extends ConsumerWidget {
                                       }
                                     }
                                   },
-                                  child: Text(
-                                    '撤销',
-                                    style: TextStyle(color: cs.error),
-                                  ),
+                                  icon: Icon(Icons.link_off, color: cs.error),
                                 )
                               : null,
                         ),
@@ -348,35 +353,53 @@ class MePage extends ConsumerWidget {
               Text('外观设置', style: tt.titleMedium),
               const SizedBox(height: 8),
               Card.outlined(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('主题外观', style: tt.labelLarge),
-                      const SizedBox(height: 8),
-                      SegmentedButton<ThemeMode>(
-                        showSelectedIcon: !compact,
-                        segments: const [
-                          ButtonSegment(
-                            value: ThemeMode.system,
-                            label: Text('系统'),
+                child: ListTile(
+                  minTileHeight: cardRowHeight,
+                  leading: const Icon(Icons.brightness_6_outlined),
+                  title: const Text('主题外观'),
+                  trailing: PopupMenuButton<ThemeMode>(
+                    tooltip: '选择主题',
+                    initialValue: themeMode,
+                    onSelected: (mode) =>
+                        ref.read(themeModeProvider.notifier).setThemeMode(mode),
+                    itemBuilder: (_) => [
+                      for (final (mode, label) in [
+                        (ThemeMode.system, '系统'),
+                        (ThemeMode.light, '浅色'),
+                        (ThemeMode.dark, '深色'),
+                      ])
+                        PopupMenuItem(
+                          value: mode,
+                          height: 48,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                child: themeMode == mode
+                                    ? Icon(
+                                        Icons.done,
+                                        size: 18,
+                                        color: cs.primary,
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(width: 12),
+                              Text(label),
+                            ],
                           ),
-                          ButtonSegment(
-                            value: ThemeMode.light,
-                            label: Text('浅色'),
-                          ),
-                          ButtonSegment(
-                            value: ThemeMode.dark,
-                            label: Text('深色'),
-                          ),
-                        ],
-                        selected: {themeMode},
-                        onSelectionChanged: (v) => ref
-                            .read(themeModeProvider.notifier)
-                            .setThemeMode(v.first),
-                      ),
+                        ),
                     ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(themeLabel),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_drop_down),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -392,7 +415,7 @@ class MePage extends ConsumerWidget {
                         ListTile(
                           leading: const Icon(Icons.grid_on_outlined),
                           title: const Text('导出完整项目表格（XLSX）'),
-                          subtitle: const Text('包含预算总览、采购清单、账本流水与施工验收'),
+                          subtitle: const Text('含预算、清单、账本与施工验收'),
                           trailing: const Icon(Icons.download_outlined),
                           onTap: () => _exportBinary(
                             context,
@@ -405,7 +428,7 @@ class MePage extends ConsumerWidget {
                         ListTile(
                           leading: const Icon(Icons.folder_zip_outlined),
                           title: const Text('导出完整项目档案（ZIP，含全部原图）'),
-                          subtitle: const Text('含表格、结构化备份清单与所有受保护原始照片附件'),
+                          subtitle: const Text('含表格、备份清单与全部原图'),
                           trailing: const Icon(Icons.download_outlined),
                           onTap: () => _exportBinary(
                             context,
@@ -506,7 +529,7 @@ class MePage extends ConsumerWidget {
                       ListTile(
                         leading: const Icon(Icons.storage_outlined),
                         title: const Text('附件存储容量'),
-                        subtitle: const Text('查看当前项目已上传照片和 PDF 占用空间'),
+                        subtitle: const Text('查看照片和 PDF 占用空间'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => showDialog<void>(
                           context: context,
@@ -520,7 +543,7 @@ class MePage extends ConsumerWidget {
                       ListTile(
                         leading: const Icon(Icons.history_outlined),
                         title: const Text('关键操作记录'),
-                        subtitle: const Text('查看项目导出与所有权变更轨迹'),
+                        subtitle: const Text('查看导出与所有权变更记录'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => showDialog<void>(
                           context: context,
@@ -533,7 +556,7 @@ class MePage extends ConsumerWidget {
                         ListTile(
                           leading: const Icon(Icons.swap_horiz),
                           title: const Text('转让项目所有权'),
-                          subtitle: const Text('移交给本项目的一位家庭管理员'),
+                          subtitle: const Text('移交给家庭管理员'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => showDialog<void>(
                             context: context,
@@ -555,7 +578,7 @@ class MePage extends ConsumerWidget {
                             '删除当前项目',
                             style: TextStyle(color: cs.error),
                           ),
-                          subtitle: const Text('永久删除本项目所有记录、照片与账本，建议先导出档案'),
+                          subtitle: const Text('永久删除全部数据，建议先导出档案'),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => showDialog<void>(
                             context: context,
@@ -588,7 +611,7 @@ class MePage extends ConsumerWidget {
                         color: cs.error,
                       ),
                       title: Text('注销账号', style: TextStyle(color: cs.error)),
-                      subtitle: const Text('验证登录密码后注销本人账号（名下项目须先转让或删除）'),
+                      subtitle: const Text('注销后无法登录，名下项目须先转让或删除'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => showDialog<void>(
                         context: context,

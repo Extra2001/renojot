@@ -190,6 +190,24 @@ class ProjectController extends Notifier<ProjectState> {
     }
   }
 
+  Future<void> renameProject(String name, {String? projectId}) async {
+    final proj = projectId == null
+        ? state.activeProject
+        : state.projects.where((p) => p.id == projectId).firstOrNull;
+    if (proj == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final updated = await ref
+        .read(projectRepositoryProvider)
+        .renameProject(projectId: proj.id, name: name);
+    state = state.copyWith(
+      projects: [
+        for (final p in state.projects)
+          if (p.id == updated.id) updated else p,
+      ],
+    );
+  }
+
   Future<ProjectSummary> createProject(String name) async {
     final created = await ref
         .read(projectRepositoryProvider)
@@ -250,7 +268,7 @@ class ProjectController extends Notifier<ProjectState> {
     recordRepo.clearFileTokenCache();
     state = const ProjectState(
       isLoading: true,
-      revokedNotice: '你在当前项目的访问权限已变更，已返回项目列表',
+      revokedNotice: '访问权限已变更，已返回项目列表',
     );
     await loadProjects();
   }

@@ -153,6 +153,120 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     }
   }
 
+  Future<void> _editMetadataDialog() async {
+    final roomCtrl = TextEditingController(text: widget.record.roomName);
+    final wallCtrl = TextEditingController(text: widget.record.wallLabel);
+    final stageCtrl = TextEditingController(text: widget.record.stageName);
+    final saved =
+        await showDialog<
+          ({String roomName, String wallLabel, String stageName})
+        >(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('编辑房间、墙面与阶段'),
+            content: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: roomCtrl,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: '房间（选填）',
+                        hintText: '例如：餐厅、主卧',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: wallCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '墙面（选填）',
+                        hintText: '例如：北墙、电视墙',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: stageCtrl,
+                      decoration: const InputDecoration(
+                        labelText: '施工阶段（选填）',
+                        hintText: '例如：水电、防水、定制',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop((
+                  roomName: roomCtrl.text.trim(),
+                  wallLabel: wallCtrl.text.trim(),
+                  stageName: stageCtrl.text.trim(),
+                )),
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        );
+    roomCtrl.dispose();
+    wallCtrl.dispose();
+    stageCtrl.dispose();
+    if (saved == null || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(recordControllerProvider.notifier)
+          .updateRecord(
+            recordId: widget.record.id,
+            expectedRevision: widget.record.revision,
+            roomName: saved.roomName,
+            wallLabel: saved.wallLabel,
+            stageName: saved.stageName,
+          );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已保存位置与阶段')));
+      }
+    } on AppError catch (e) {
+      if (e.isConflict && e.latestRecord != null && mounted) {
+        ref
+            .read(recordControllerProvider.notifier)
+            .applyServerLatest(e.latestRecord!);
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('记录刚被家人更新'),
+            content: const Text('记录刚被家人更新，已加载最新内容，请重新编辑。'),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
+      } else if (mounted) {
+        setState(() => _error = e.message);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _showConflictDialog({
     required String localDraft,
     required SiteRecord latest,
@@ -168,7 +282,7 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('其他成员刚更新了这条记录。你的本地草稿已保留，请选择处理方式：'),
+              const Text('记录刚被家人更新，本地草稿已保留，请选择：'),
               const SizedBox(height: 12),
               Text('家人刚保存的内容：', style: Theme.of(ctx).textTheme.labelLarge),
               const SizedBox(height: 4),
@@ -273,13 +387,99 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     }
   }
 
+  Future<void> _confirmDeleteRecord() async {
+    final count = widget.record.attachments.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这条现场记录？'),
+        content: Text(count > 0 ? '删除后不可恢复，含 $count 个附件。' : '删除后不可恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(recordControllerProvider.notifier)
+          .deleteRecord(widget.record.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已删除记录')));
+        if (ModalRoute.of(context)?.canPop ?? false) {
+          Navigator.of(context).pop();
+        }
+      }
+    } on AppError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _confirmDeleteAttachment(RecordAttachment att) async {
+    final name = att.originalName.isEmpty ? att.fileName : att.originalName;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这个附件？'),
+        content: Text('将删除「$name」，不可恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(recordControllerProvider.notifier)
+          .deleteAttachment(recordId: widget.record.id, attachmentId: att.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已删除附件')));
+      }
+    } on AppError catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _linkToItemDialog() async {
     final items = ref.read(itemControllerProvider).items;
     if (items.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('还没有采购物品，先去「物品」页新建一件吧')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('还没有采购物品，请先在「物品」页新建。')));
       }
       return;
     }
@@ -416,7 +616,9 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
         const SizedBox(height: 16),
         if (record.attachments.isNotEmpty) ...[
           Text(
-            '附件（${record.attachments.length}）· 点击图片可查看原图',
+            record.attachments.any((a) => a.isImage)
+                ? '附件（${record.attachments.length}）· 点击图片查看原图'
+                : '附件（${record.attachments.length}）',
             style: tt.titleSmall,
           ),
           const SizedBox(height: 8),
@@ -424,38 +626,60 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
             spacing: 12,
             runSpacing: 12,
             children: [
-              for (final att in record.attachments)
-                _AttachmentTile(
+              for (final att in record.attachments.where((a) => a.isImage))
+                _ImageAttachmentTile(
                   attachment: att,
                   thumbUrl: ctrl.buildFileUrl(att, thumb: '320x320'),
                   originalUrl: ctrl.buildFileUrl(att),
                   onOpenImage: (url) => _openOriginalImage(att, url),
+                  onDelete: canEditThisRecord && !_busy
+                      ? () => _confirmDeleteAttachment(att)
+                      : null,
                 ),
             ],
           ),
+          for (final att in record.attachments.where((a) => !a.isImage)) ...[
+            const SizedBox(height: 8),
+            _FileAttachmentTile(
+              attachment: att,
+              onDelete: canEditThisRecord && !_busy
+                  ? () => _confirmDeleteAttachment(att)
+                  : null,
+            ),
+          ],
           const SizedBox(height: 16),
         ],
         if (canEditThisRecord) ...[
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 0,
+            runSpacing: 0,
             children: [
-              OutlinedButton.icon(
+              IconButton(
+                tooltip: '编辑正文',
                 onPressed: _busy ? null : _editContentDialog,
                 icon: const Icon(Icons.edit_outlined),
-                label: const Text('编辑正文'),
               ),
-              OutlinedButton.icon(
+              IconButton(
+                tooltip: '编辑位置与阶段',
+                onPressed: _busy ? null : _editMetadataDialog,
+                icon: const Icon(Icons.edit_location_alt_outlined),
+              ),
+              IconButton(
+                tooltip: '补充附件',
                 onPressed: _busy ? null : _addPhotos,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: const Text('补充附件'),
               ),
               if (isFamily)
-                OutlinedButton.icon(
+                IconButton(
+                  tooltip: '关联物品',
                   onPressed: _busy ? null : _linkToItemDialog,
                   icon: const Icon(Icons.link),
-                  label: const Text('关联物品'),
                 ),
+              IconButton(
+                tooltip: '删除记录',
+                onPressed: _busy ? null : _confirmDeleteRecord,
+                icon: Icon(Icons.delete_outline, color: cs.error),
+              ),
             ],
           ),
           const Divider(height: 32),
@@ -495,57 +719,94 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
   }
 }
 
-class _AttachmentTile extends StatelessWidget {
-  const _AttachmentTile({
+class _ImageAttachmentTile extends StatelessWidget {
+  const _ImageAttachmentTile({
     required this.attachment,
     required this.thumbUrl,
     required this.originalUrl,
     required this.onOpenImage,
+    this.onDelete,
   });
 
   final RecordAttachment attachment;
   final String? thumbUrl;
   final String? originalUrl;
   final void Function(String url) onOpenImage;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    if (attachment.isImage && thumbUrl != null && originalUrl != null) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => onOpenImage(originalUrl!),
-        child: ClipRRect(
+    final url = originalUrl;
+    return Stack(
+      children: [
+        InkWell(
           borderRadius: BorderRadius.circular(12),
-          child: Container(
-            width: 140,
-            height: 140,
-            color: cs.surfaceContainerHighest,
-            child: Image.network(
-              thumbUrl!,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) =>
-                  const Center(child: Icon(Icons.broken_image_outlined)),
+          onTap: url == null ? null : () => onOpenImage(url),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 140,
+              height: 140,
+              color: cs.surfaceContainerHighest,
+              child: thumbUrl == null
+                  ? const Center(child: Icon(Icons.broken_image_outlined))
+                  : Image.network(
+                      thumbUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const Center(
+                        child: Icon(Icons.broken_image_outlined),
+                      ),
+                    ),
             ),
           ),
         ),
-      );
-    }
-
-    return SizedBox(
-      width: 180,
-      child: Card.outlined(
-        child: ListTile(
-          leading: const Icon(Icons.picture_as_pdf_outlined),
-          title: Text(
-            attachment.originalName.isEmpty
-                ? attachment.fileName
-                : attachment.originalName,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
+        if (onDelete != null)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: Material(
+              color: cs.surface.withValues(alpha: 0.85),
+              shape: const CircleBorder(),
+              child: IconButton(
+                tooltip: '删除附件',
+                visualDensity: VisualDensity.compact,
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline, size: 18),
+              ),
+            ),
           ),
-          subtitle: Text('${(attachment.sizeBytes / 1024).ceil()} KB'),
+      ],
+    );
+  }
+}
+
+class _FileAttachmentTile extends StatelessWidget {
+  const _FileAttachmentTile({required this.attachment, this.onDelete});
+
+  final RecordAttachment attachment;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card.outlined(
+      child: ListTile(
+        leading: const Icon(Icons.picture_as_pdf_outlined),
+        title: Text(
+          attachment.originalName.isEmpty
+              ? attachment.fileName
+              : attachment.originalName,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
         ),
+        subtitle: Text('${(attachment.sizeBytes / 1024).ceil()} KB'),
+        trailing: onDelete == null
+            ? null
+            : IconButton(
+                tooltip: '删除附件',
+                onPressed: onDelete,
+                icon: const Icon(Icons.delete_outline),
+              ),
       ),
     );
   }

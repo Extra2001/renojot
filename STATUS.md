@@ -5,6 +5,12 @@
 - **M6 低资源部署** 已完成服务端隔离实测及客户端流式导出，服务端 `0.7.0-m7`。已部署到 iLab，默认项目配额保持不变。
 - **项目命名**：新家记 · RenoJot（GitHub `Extra2001/renojot`，Flutter `renojot`，Android/iOS ID `com.extra2001.renojot`，Go Module `github.com/Extra2001/renojot/server`，服务端程序 `renojot-server`，默认数据目录 `renojot-data`）。
 
+## v1.1.0 发布（2026-12-25）
+
+- GitHub Release `v1.1.0` 已发布：https://github.com/Extra2001/renojot/releases/tag/v1.1.0 ，包含 `RenoJot-v1.1.0-android.apk`（通用 APK，`versionName=1.1.0`、`versionCode=2`，正式签名证书 `CN=RenoJot Android Release`，接口指向 `https://renojot.lab.buaaer.top`）、`RenoJot-v1.1.0-web.zip`（正式 Web 构建，接口已指向生产地址）和 `SHA256SUMS.txt`。
+- 生产后端使用提交 `62cb179` 构建镜像 `registry.cn-beijing.aliyuncs.com/extra2001/renojot:62cb179cdb9db33324cd9282191050a863942e4f` 并部署到 iLab；部署前自动生成 MariaDB、运行时数据与生产 env 备份。上线后 `/api/renovation/v1/health` 返回版本 `0.7.0-m7`、状态 `ok`，https://renojot.lab.buaaer.top/ 返回 200。
+- 发布前通过 `gofmt`、`go vet ./...`、`go test ./...`、`dart format`、`flutter analyze`、`flutter test`（20 项）、`flutter build web --release` 与正式签名 APK 构建；发布脚本再次执行服务端与客户端检查及 Web 构建。
+
 ## 财务冲正（2026-12-25）
 
 - 账本流水不物理删除：新增 `PATCH /projects/{id}/transactions/{txId}/reverse`，将支出或退款标记为 `reversed`，保留原金额、记录人、冲正人、时间和原因并写入 `void_transaction` 操作日志。冲正后不计入已付净额、待退或累计退款上限；重复冲正幂等不重复记日志。未冲正退款存在时拒绝冲正原支出；已冲正支出不能发起退款，已冲正退款不能标记到账。降价退款记录物品调价前后价格，冲正仅在当前物品成交价仍等于调价后价格时恢复原价，历史无快照退款仅冲正账本。

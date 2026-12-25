@@ -1318,10 +1318,21 @@ class ItemDetailView extends ConsumerWidget {
               title: Text(
                 '${tx.isRefund ? '退款' : paymentStageLabel(tx.paymentStage)} · '
                 '${tx.isRefund ? '+' : '-'}${formatYuanFromCents(tx.amountCents)}',
+                style: tx.isReversed
+                    ? tt.bodyLarge?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        decoration: TextDecoration.lineThrough,
+                      )
+                    : null,
               ),
               subtitle: Text(
+                '${tx.isReversed ? '已冲正 · ' : ''}'
                 '${tx.authorName} · ${formatLocalDateTime(tx.occurredAt)}'
-                '${tx.note.isNotEmpty ? ' · ${tx.note}' : ''}',
+                '${tx.note.isNotEmpty ? ' · ${tx.note}' : ''}'
+                '${tx.isReversed && tx.reverseReason.isNotEmpty ? ' · 原因：${tx.reverseReason}' : ''}',
+                style: tx.isReversed
+                    ? tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)
+                    : null,
               ),
             ),
         ],

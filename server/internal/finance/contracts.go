@@ -124,6 +124,9 @@ func handleCreateChange(e *core.RequestEvent) error {
 	if err != nil || cRec.GetString("project") != projectID {
 		return e.NotFoundError("合同不存在", nil)
 	}
+	if cRec.GetString("status") == "cancelled" {
+		return authz.WriteError(e, http.StatusConflict, "contract_cancelled", "合同已作废，不能发起变更单", nil)
+	}
 
 	var req createChangeReq
 	if err := e.BindBody(&req); err != nil {
@@ -184,9 +187,10 @@ func handleDecideChange(e *core.RequestEvent) error {
 	}
 
 	var (
-		errNotFound = errors.New("not_found")
-		errDecided  = errors.New("already_decided")
-		updatedRec  *core.Record
+		errNotFound       = errors.New("not_found")
+		errDecided        = errors.New("already_decided")
+		errContractVoided = errors.New("contract_cancelled")
+		updatedRec        *core.Record
 	)
 	err := e.App.RunInTransaction(func(txApp core.App) error {
 		ch, err := txApp.FindRecordById("changes", changeID)
@@ -201,6 +205,13 @@ func handleDecideChange(e *core.RequestEvent) error {
 		}
 		if curStatus != "pending" {
 			return errDecided
+		}
+		cRec, err := txApp.FindRecordById("contracts", contractID)
+		if err != nil || cRec.GetString("project") != projectID {
+			return errNotFound
+		}
+		if cRec.GetString("status") == "cancelled" {
+			return errContractVoided
 		}
 		ch.Set("status", req.Decision)
 		ch.Set("decidedBy", e.Auth.Id)
@@ -217,7 +228,9 @@ func handleDecideChange(e *core.RequestEvent) error {
 		case errors.Is(err, errNotFound):
 			return e.NotFoundError("变更单不存在", nil)
 		case errors.Is(err, errDecided):
-			return authz.WriteError(e, http.StatusConflict, "already_decided", "该变更单已完成审批，请勿重复更改", nil)
+			return authz.WriteError(e, http.StatusConflict, "already_decided", "该变更单已处理，请勿重复更改", nil)
+		case errors.Is(err, errContractVoided):
+			return authz.WriteError(e, http.StatusConflict, "contract_cancelled", "合同已作废，不能审批变更单", nil)
 		default:
 			return e.InternalServerError("审批变更单失败", err)
 		}
@@ -249,6 +262,10 @@ func serializeContract(c *core.Record, row RowBudgetSummary, changes []map[strin
 		"installments":                 installments,
 		"status":                       c.GetString("status"),
 		"notes":                        c.GetString("notes"),
+		"voidedBy":                     c.GetString("voidedBy"),
+		"voidedByName":                 c.GetString("voidedByName"),
+		"voidedAt":                     formatDateTimeField(c, "voidedAt"),
+		"voidReason":                   c.GetString("voidReason"),
 		"rowBudget":                    row,
 		"changes":                      changes,
 		"created":                      c.GetString("created"),
@@ -256,10 +273,6 @@ func serializeContract(c *core.Record, row RowBudgetSummary, changes []map[strin
 }
 
 func serializeChange(ch *core.Record) map[string]any {
-	decidedAt := ""
-	if !ch.GetDateTime("decidedAt").IsZero() {
-		decidedAt = ch.GetDateTime("decidedAt").Time().UTC().Format(time.RFC3339)
-	}
 	return map[string]any{
 		"id":            ch.Id,
 		"projectId":     ch.GetString("project"),
@@ -271,10 +284,22 @@ func serializeChange(ch *core.Record) map[string]any {
 		"deltaCents":    ch.GetInt("deltaCents"),
 		"status":        ch.GetString("status"),
 		"decidedByName": ch.GetString("decidedByName"),
-		"decidedAt":     decidedAt,
+		"decidedAt":     formatDateTimeField(ch, "decidedAt"),
+		"voidedBy":      ch.GetString("voidedBy"),
+		"voidedByName":  ch.GetString("voidedByName"),
+		"voidedAt":      formatDateTimeField(ch, "voidedAt"),
+		"voidReason":    ch.GetString("voidReason"),
 		"recordId":      ch.GetString("record"),
 		"created":       ch.GetString("created"),
 	}
+}
+
+func formatDateTimeField(r *core.Record, field string) string {
+	dt := r.GetDateTime(field)
+	if dt.IsZero() {
+		return ""
+	}
+	return dt.Time().UTC().Format(time.RFC3339)
 }
 
 // SerializeTransaction converts a PocketBase transaction record to API JSON DTO.

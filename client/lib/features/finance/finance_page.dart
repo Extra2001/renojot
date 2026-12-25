@@ -75,6 +75,56 @@ class FinancePage extends ConsumerWidget {
     }
   }
 
+  Future<void> _settleRefund(
+    BuildContext context,
+    WidgetRef ref,
+    LedgerTransaction tx,
+  ) async {
+    try {
+      await ref.read(financeControllerProvider.notifier).settleRefund(tx.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已标记到账')));
+      }
+    } on AppError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+  }
+
+  Future<void> _reverseTransaction(
+    BuildContext context,
+    WidgetRef ref,
+    LedgerTransaction tx,
+  ) async {
+    final reason = await showVoidConfirmDialog(
+      context,
+      title: tx.isRefund ? '冲正这笔退款？' : '冲正这笔流水？',
+      message: tx.isRefund
+          ? '冲正后不再计入账本，原记录保留并写入操作日志。'
+          : '冲正后不再计入已付，原记录保留并写入操作日志。',
+      confirmLabel: '冲正',
+    );
+    if (reason == null || !context.mounted) return;
+    try {
+      await ref
+          .read(financeControllerProvider.notifier)
+          .reverseTransaction(tx.id, reason: reason);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx.isRefund ? '退款已冲正' : '流水已冲正')),
+        );
+      }
+    } on AppError catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activeProject = ref.watch(projectControllerProvider).activeProject;
@@ -325,69 +375,93 @@ class FinancePage extends ConsumerWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Card.outlined(
-                        child: Column(
-                          children: [
-                            ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor: tx.isRefund
-                                    ? cs.primaryContainer
-                                    : cs.secondaryContainer,
-                                child: Icon(
-                                  tx.isRefund
-                                      ? Icons.keyboard_return
-                                      : Icons.payments_outlined,
-                                ),
-                              ),
-                              title: Text(
-                                tx.itemName.isNotEmpty
-                                    ? tx.itemName
-                                    : (tx.note.isNotEmpty ? tx.note : '未关联支出'),
-                              ),
-                              subtitle: Text(
-                                [
-                                  tx.isRefund
-                                      ? (tx.isPendingRefund
-                                            ? '退款（待退）'
-                                            : '退款（已到账）')
-                                      : paymentStageLabel(tx.paymentStage),
-                                  if (tx.category.isNotEmpty) tx.category,
-                                  tx.authorName,
-                                  formatLocalDateTime(tx.occurredAt),
-                                  if (tx.note.isNotEmpty &&
-                                      tx.itemName.isNotEmpty)
-                                    tx.note,
-                                ].join(' · '),
-                              ),
-                              trailing: Text(
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: tx.isReversed
+                                ? cs.surfaceContainerHighest
+                                : tx.isRefund
+                                ? cs.primaryContainer
+                                : cs.secondaryContainer,
+                            child: Icon(
+                              tx.isRefund
+                                  ? Icons.keyboard_return
+                                  : Icons.payments_outlined,
+                              color: tx.isReversed ? cs.onSurfaceVariant : null,
+                            ),
+                          ),
+                          title: Text(
+                            tx.itemName.isNotEmpty
+                                ? tx.itemName
+                                : (tx.note.isNotEmpty ? tx.note : '未关联支出'),
+                            style: tx.isReversed
+                                ? tt.bodyLarge?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                    decoration: TextDecoration.lineThrough,
+                                  )
+                                : null,
+                          ),
+                          subtitle: Text(
+                            [
+                              if (tx.isReversed)
+                                '已冲正'
+                              else if (tx.isRefund)
+                                tx.isPendingRefund ? '退款（待退）' : '退款（已到账）'
+                              else
+                                paymentStageLabel(tx.paymentStage),
+                              if (tx.isReversed &&
+                                  tx.reversedByName.isNotEmpty &&
+                                  tx.reversedByName != tx.authorName)
+                                '${tx.reversedByName}冲正',
+                              if (tx.category.isNotEmpty) tx.category,
+                              tx.authorName,
+                              formatLocalDateTime(tx.occurredAt),
+                              if (tx.note.isNotEmpty && tx.itemName.isNotEmpty)
+                                tx.note,
+                              if (tx.isReversed && tx.reverseReason.isNotEmpty)
+                                '原因：${tx.reverseReason}',
+                            ].join(' · '),
+                            style: tx.isReversed
+                                ? tt.bodyMedium?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                  )
+                                : null,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
                                 tx.isRefund
                                     ? '+${formatYuanFromCents(tx.amountCents)}'
                                     : '-${formatYuanFromCents(tx.amountCents)}',
                                 style: tt.titleSmall?.copyWith(
-                                  color: tx.isRefund
+                                  color: tx.isReversed
+                                      ? cs.onSurfaceVariant
+                                      : tx.isRefund
                                       ? cs.primary
                                       : cs.onSurface,
+                                  decoration: tx.isReversed
+                                      ? TextDecoration.lineThrough
+                                      : null,
                                 ),
                               ),
-                            ),
-                            if (tx.isPendingRefund)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    onPressed: () => ref
-                                        .read(
-                                          financeControllerProvider.notifier,
-                                        )
-                                        .settleRefund(tx.id),
-                                    child: const Text('标记已到账'),
-                                  ),
+                              if (tx.isPendingRefund && !tx.isReversed)
+                                IconButton(
+                                  tooltip: '标记已到账',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _settleRefund(context, ref, tx),
+                                  icon: const Icon(Icons.check_circle_outline),
                                 ),
-                              ),
-                          ],
+                              if (!tx.isReversed)
+                                IconButton(
+                                  tooltip: tx.isRefund ? '冲正退款' : '冲正流水',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () =>
+                                      _reverseTransaction(context, ref, tx),
+                                  icon: const Icon(Icons.undo),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

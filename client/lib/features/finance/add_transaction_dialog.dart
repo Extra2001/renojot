@@ -84,6 +84,17 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
       setState(() => _error = '请输入大于 0 的金额（最多两位小数）');
       return;
     }
+    if (_txType == 'expense' && _selectedContractId.isNotEmpty) {
+      final selected = ref
+          .read(financeControllerProvider)
+          .contracts
+          .where((c) => c.id == _selectedContractId)
+          .firstOrNull;
+      if (selected != null && selected.isCancelled) {
+        setState(() => _error = '合同已作废，不能再记付款');
+        return;
+      }
+    }
     if (_txType == 'refund' && _selectedOriginalTxId.isEmpty) {
       setState(() => _error = '退款请选择对应的原付款记录');
       return;
@@ -129,12 +140,18 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
     final items = ref.read(itemControllerProvider).items;
     final finState = ref.read(financeControllerProvider);
     final contracts = finState.contracts;
+    final contractOptions = _txType == 'expense'
+        ? contracts.where((c) => !c.isCancelled).toList(growable: false)
+        : contracts;
     final allTxs = finState.transactions;
     final refundableTxs = allTxs
         .where(
           (t) =>
               !t.isRefund &&
-              (_selectedItemId.isEmpty || t.itemId == _selectedItemId),
+              !t.isReversed &&
+              (_selectedItemId.isEmpty || t.itemId == _selectedItemId) &&
+              (_selectedContractId.isEmpty ||
+                  t.contractId == _selectedContractId),
         )
         .toList(growable: false);
 
@@ -154,8 +171,18 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 ],
                 selected: {_txType},
                 onSelectionChanged: (v) {
+                  final next = v.first;
                   setState(() {
-                    _txType = v.first;
+                    _txType = next;
+                    if (next == 'expense') {
+                      final selected = contracts
+                          .where((c) => c.id == _selectedContractId)
+                          .firstOrNull;
+                      if (selected != null && selected.isCancelled) {
+                        _selectedContractId = '';
+                      }
+                    }
+                    _selectedOriginalTxId = '';
                     _error = null;
                   });
                 },
@@ -175,10 +202,10 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (contracts.isNotEmpty) ...[
+              if (contractOptions.isNotEmpty) ...[
                 DropdownButtonFormField<String>(
                   initialValue:
-                      contracts.any((c) => c.id == _selectedContractId)
+                      contractOptions.any((c) => c.id == _selectedContractId)
                       ? _selectedContractId
                       : '',
                   isExpanded: true,
@@ -188,8 +215,13 @@ class _AddTransactionDialogState extends ConsumerState<_AddTransactionDialog> {
                   ),
                   items: [
                     const DropdownMenuItem(value: '', child: Text('不关联合同')),
-                    for (final c in contracts)
-                      DropdownMenuItem(value: c.id, child: Text(c.title)),
+                    for (final c in contractOptions)
+                      DropdownMenuItem(
+                        value: c.id,
+                        child: Text(
+                          c.isCancelled ? '${c.title}（已作废）' : c.title,
+                        ),
+                      ),
                   ],
                   onChanged: (v) {
                     setState(() {

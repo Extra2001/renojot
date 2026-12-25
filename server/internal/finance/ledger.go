@@ -33,7 +33,7 @@ type TxInput struct {
 	ItemID      string // empty if not linked to an item
 	ContractID  string // empty if not linked to a contract
 	TxType      string // expense, refund
-	Status      string // settled, pending_refund
+	Status      string // settled, pending_refund, reversed
 	AmountCents int64
 }
 

@@ -124,7 +124,7 @@ func TestM3FullHouseBudgetContractsAndApprovedChangeOnce(t *testing.T) {
 	// 付合同首期款 50,000 元 -> 已付净额 50,000，预计最终支出仍为 208,458
 	resp, _ = env.doJSON(http.MethodPost, "/api/renovation/v1/projects/"+projID+"/transactions", owner.Token, map[string]any{
 		"contractId":   c1.ID,
-		"paymentStage": "deposit",
+		"paymentStage": "milestone",
 		"amountCents":  5000000,
 		"note":         "开工首期款",
 		"clientOpId":   "contract-pay-1",

@@ -101,13 +101,13 @@ func buildProjectWorkbook(app core.App, projectID string) ([]byte, error) {
 		for _, c := range contracts {
 			budgetRows = append(budgetRows, []string{
 				"合同：" + c.GetString("title"),
-				"基础价 " + formatCents(int64(c.GetInt("baseAmountCents"))) + " 元（含软装额度 " + formatCents(int64(c.GetInt("softFurnishingAllowanceCents"))) + " 元）",
+				"基础价 " + formatCents(int64(c.GetInt("baseAmountCents"))) + " 元（含软装额度 " + formatCents(int64(c.GetInt("softFurnishingAllowanceCents"))) + " 元）· 状态：" + contractStatusZh(c.GetString("status")),
 			})
 		}
 		for _, ch := range changes {
 			budgetRows = append(budgetRows, []string{
 				"变更单：" + ch.GetString("title"),
-				"价差 " + formatCents(int64(ch.GetInt("deltaCents"))) + " 元 · 状态：" + ch.GetString("status"),
+				"价差 " + formatCents(int64(ch.GetInt("deltaCents"))) + " 元 · 状态：" + changeStatusZh(ch.GetString("status")),
 			})
 		}
 	}
@@ -149,7 +149,7 @@ func buildProjectWorkbook(app core.App, projectID string) ([]byte, error) {
 			tx.GetString("occurredAt"),
 			tx.GetString("txType"),
 			tx.GetString("paymentStage"),
-			tx.GetString("status"),
+			exportTxStatusZh(tx.GetString("status")),
 			tx.GetString("category"),
 			target,
 			formatCents(amt),
@@ -272,4 +272,39 @@ func formatStrCents(raw string) string {
 		return raw
 	}
 	return formatCents(v)
+}
+
+func contractStatusZh(s string) string {
+	switch s {
+	case "completed":
+		return "已完工"
+	case "cancelled":
+		return "已作废"
+	default:
+		return "履约中"
+	}
+}
+
+func changeStatusZh(s string) string {
+	switch s {
+	case "approved":
+		return "已批准"
+	case "rejected":
+		return "已拒绝"
+	case "voided":
+		return "已作废"
+	default:
+		return "待审批"
+	}
+}
+
+func exportTxStatusZh(s string) string {
+	switch s {
+	case "pending_refund":
+		return "待退"
+	case "reversed":
+		return "已冲正"
+	default:
+		return "已入账"
+	}
 }

@@ -104,10 +104,14 @@ func stageZh(s string) string {
 }
 
 func statusZh(s string) string {
-	if s == "pending_refund" {
+	switch s {
+	case "pending_refund":
 		return "待退"
+	case "reversed":
+		return "已冲正"
+	default:
+		return "已入账"
 	}
-	return "已入账"
 }
 
 var _ = sql.ErrNoRows

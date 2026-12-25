@@ -361,31 +361,42 @@ class LedgerTransaction {
     required this.originalTransactionId,
     required this.occurredAt,
     required this.note,
+    this.contractId = '',
+    this.reversedByName = '',
+    this.reversedAt = '',
+    this.reverseReason = '',
   });
 
   final String id;
   final String projectId;
   final String itemId;
+  final String contractId;
   final String itemName;
   final String authorName;
   final String category;
   final String txType; // expense, refund
-  final String paymentStage; // full, deposit, balance, install, other
+  final String
+  paymentStage; // full, deposit, milestone, balance, install, other
   final int amountCents;
-  final String status; // settled, pending_refund
+  final String status; // settled, pending_refund, reversed
   final String refundKind;
   final String originalTransactionId;
   final String occurredAt;
   final String note;
+  final String reversedByName;
+  final String reversedAt;
+  final String reverseReason;
 
   bool get isRefund => txType == 'refund';
   bool get isPendingRefund => status == 'pending_refund';
+  bool get isReversed => status == 'reversed';
 
   factory LedgerTransaction.fromJson(Map<String, dynamic> json) {
     return LedgerTransaction(
       id: (json['id'] ?? '').toString(),
       projectId: (json['projectId'] ?? '').toString(),
       itemId: (json['itemId'] ?? '').toString(),
+      contractId: (json['contractId'] ?? '').toString(),
       itemName: (json['itemName'] ?? '').toString(),
       authorName: (json['authorName'] ?? '未知成员').toString(),
       category: (json['category'] ?? '').toString(),
@@ -397,6 +408,9 @@ class LedgerTransaction {
       originalTransactionId: (json['originalTransactionId'] ?? '').toString(),
       occurredAt: (json['occurredAt'] ?? '').toString(),
       note: (json['note'] ?? '').toString(),
+      reversedByName: (json['reversedByName'] ?? '').toString(),
+      reversedAt: (json['reversedAt'] ?? '').toString(),
+      reverseReason: (json['reverseReason'] ?? '').toString(),
     );
   }
 }
@@ -635,6 +649,8 @@ String paymentStageLabel(String s) {
       return '全款';
     case 'deposit':
       return '定金';
+    case 'milestone':
+      return '合同分期';
     case 'balance':
       return '尾款';
     case 'install':

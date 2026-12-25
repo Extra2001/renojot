@@ -292,6 +292,9 @@ class ContractChangeOrder {
     required this.status,
     required this.decidedByName,
     required this.decidedAt,
+    this.voidedByName = '',
+    this.voidedAt = '',
+    this.voidReason = '',
   });
 
   final String id;
@@ -301,9 +304,16 @@ class ContractChangeOrder {
   final String proposedPlan;
   final String reason;
   final int deltaCents;
-  final String status; // pending, approved, rejected
+  final String status; // pending, approved, rejected, voided
   final String decidedByName;
   final String decidedAt;
+  final String voidedByName;
+  final String voidedAt;
+  final String voidReason;
+
+  bool get isPending => status == 'pending';
+  bool get isApproved => status == 'approved';
+  bool get isVoided => status == 'voided';
 
   factory ContractChangeOrder.fromJson(Map<String, dynamic> json) =>
       ContractChangeOrder(
@@ -317,6 +327,9 @@ class ContractChangeOrder {
         status: (json['status'] ?? 'pending').toString(),
         decidedByName: (json['decidedByName'] ?? '').toString(),
         decidedAt: (json['decidedAt'] ?? '').toString(),
+        voidedByName: (json['voidedByName'] ?? '').toString(),
+        voidedAt: (json['voidedAt'] ?? '').toString(),
+        voidReason: (json['voidReason'] ?? '').toString(),
       );
 }
 
@@ -332,6 +345,9 @@ class ProjectContract {
     required this.notes,
     required this.rowBudget,
     required this.changes,
+    this.voidedByName = '',
+    this.voidedAt = '',
+    this.voidReason = '',
   });
 
   final String id;
@@ -340,10 +356,15 @@ class ProjectContract {
   final String category;
   final int baseAmountCents;
   final int softFurnishingAllowanceCents;
-  final String status;
+  final String status; // active, completed, cancelled
   final String notes;
   final RowBudgetSummary rowBudget;
   final List<ContractChangeOrder> changes;
+  final String voidedByName;
+  final String voidedAt;
+  final String voidReason;
+
+  bool get isCancelled => status == 'cancelled';
 
   factory ProjectContract.fromJson(Map<String, dynamic> json) {
     final rawCh = json['changes'] as List? ?? const [];
@@ -362,6 +383,9 @@ class ProjectContract {
       changes: rawCh
           .map((e) => ContractChangeOrder.fromJson(_asMap(e)))
           .toList(growable: false),
+      voidedByName: (json['voidedByName'] ?? '').toString(),
+      voidedAt: (json['voidedAt'] ?? '').toString(),
+      voidReason: (json['voidReason'] ?? '').toString(),
     );
   }
 }
@@ -417,7 +441,20 @@ String changeStatusLabel(String s) {
       return '已批准';
     case 'rejected':
       return '已拒绝';
+    case 'voided':
+      return '已作废';
     default:
       return '待确认';
+  }
+}
+
+String contractStatusLabel(String s) {
+  switch (s) {
+    case 'completed':
+      return '已完工';
+    case 'cancelled':
+      return '已作废';
+    default:
+      return '履约中';
   }
 }

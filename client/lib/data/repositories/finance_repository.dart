@@ -107,6 +107,22 @@ class FinanceRepository {
     }
   }
 
+  Future<void> reverseTransaction({
+    required String projectId,
+    required String transactionId,
+    String reason = '',
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/transactions/$transactionId/reverse',
+        method: 'PATCH',
+        body: {'reason': reason.trim()},
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
   Future<List<ProjectContract>> listContracts(String projectId) async {
     try {
       final raw = await _holder.client.send<dynamic>(
@@ -188,6 +204,39 @@ class FinanceRepository {
         '/api/renovation/v1/projects/$projectId/contracts/$contractId/changes/$changeId/decide',
         method: 'POST',
         body: {'decision': decision},
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> voidContract({
+    required String projectId,
+    required String contractId,
+    String reason = '',
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId/void',
+        method: 'POST',
+        body: {'reason': reason.trim()},
+      );
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> voidChange({
+    required String projectId,
+    required String contractId,
+    required String changeId,
+    String reason = '',
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId/changes/$changeId/void',
+        method: 'POST',
+        body: {'reason': reason.trim()},
       );
     } catch (e) {
       throw mapPocketBaseError(e);

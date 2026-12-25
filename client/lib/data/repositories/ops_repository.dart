@@ -53,6 +53,12 @@ class AuditLogEntry {
         return '导出项目表格';
       case 'export_archive':
         return '导出完整档案';
+      case 'void_transaction':
+        return '冲正账本流水';
+      case 'void_contract':
+        return '作废合同';
+      case 'void_change':
+        return '作废变更单';
       default:
         return action;
     }

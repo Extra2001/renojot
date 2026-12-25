@@ -21,13 +21,16 @@ func RegisterRoutes(se *core.ServeEvent) {
 	authed.GET("/projects/{id}/transactions", handleListTransactions)
 	authed.POST("/projects/{id}/transactions", handleCreateTransaction)
 	authed.PATCH("/projects/{id}/transactions/{txId}/settle", handleSettleRefund)
+	authed.PATCH("/projects/{id}/transactions/{txId}/reverse", handleReverseTransaction)
 	authed.GET("/projects/{id}/export/transactions.csv", handleExportTransactionsCSV)
 
 	// M3 合同分期与变更单（仅家庭成员可见）
 	authed.GET("/projects/{id}/contracts", handleListContracts)
 	authed.POST("/projects/{id}/contracts", handleCreateContract)
+	authed.POST("/projects/{id}/contracts/{contractId}/void", handleVoidContract)
 	authed.POST("/projects/{id}/contracts/{contractId}/changes", handleCreateChange)
 	authed.POST("/projects/{id}/contracts/{contractId}/changes/{changeId}/decide", handleDecideChange)
+	authed.POST("/projects/{id}/contracts/{contractId}/changes/{changeId}/void", handleVoidChange)
 }
 
 // LoadProjectBudgetSummary loads authoritative items, contracts, approved changes, and transactions from DB.

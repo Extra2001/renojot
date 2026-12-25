@@ -314,6 +314,14 @@ void main() {
       } else if (tab == '账本') {
         expect(find.byTooltip('新增合同'), findsOneWidget);
         expect(find.byTooltip('调整预算上限'), findsOneWidget);
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('作废合同'), findsOneWidget);
+        expect(find.byTooltip('作废变更单'), findsOneWidget);
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('冲正流水'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       }
     }
     expect(find.byTooltip('输入邀请码'), findsOneWidget);
@@ -364,6 +372,11 @@ void main() {
     expect(find.text('全屋水电升级大管径'), findsOneWidget);
     expect(find.byTooltip('记合同付款'), findsOneWidget);
     expect(find.byTooltip('发起变更单'), findsOneWidget);
+    expect(find.byTooltip('作废合同'), findsOneWidget);
+    expect(find.byTooltip('作废变更单'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('冲正流水'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -728,6 +741,24 @@ Future<void> _pumpSignedInApp(
               projectId: 'p1',
               budget: budget,
               contracts: [sampleContract],
+              transactions: [
+                LedgerTransaction(
+                  id: 'tx1',
+                  projectId: 'p1',
+                  itemId: 'it1',
+                  itemName: '洗烘一体机',
+                  authorName: '家人甲',
+                  category: '家电',
+                  txType: 'expense',
+                  paymentStage: 'deposit',
+                  amountCents: 50000,
+                  status: 'settled',
+                  refundKind: '',
+                  originalTransactionId: '',
+                  occurredAt: '2026-12-21T10:00:00Z',
+                  note: '定金',
+                ),
+              ],
             ),
           ),
         ),

@@ -214,6 +214,28 @@ class FinanceController extends Notifier<FinanceState> {
     ]);
   }
 
+  Future<void> reverseTransaction(
+    String transactionId, {
+    String reason = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .reverseTransaction(
+          projectId: projectId,
+          transactionId: transactionId,
+          reason: reason,
+        );
+    if (state.projectId != projectId) return;
+    await Future.wait([
+      refresh(projectId: projectId, silent: true),
+      ref
+          .read(itemControllerProvider.notifier)
+          .refresh(projectId: projectId, silent: true),
+    ]);
+  }
+
   Future<void> createContract({
     required String title,
     String vendorName = '',
@@ -276,6 +298,37 @@ class FinanceController extends Notifier<FinanceState> {
           contractId: contractId,
           changeId: changeId,
           decision: decision,
+        );
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> voidContract(String contractId, {String reason = ''}) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .voidContract(
+          projectId: projectId,
+          contractId: contractId,
+          reason: reason,
+        );
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> voidChange({
+    required String contractId,
+    required String changeId,
+    String reason = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .voidChange(
+          projectId: projectId,
+          contractId: contractId,
+          changeId: changeId,
+          reason: reason,
         );
     await refresh(projectId: projectId, silent: true);
   }

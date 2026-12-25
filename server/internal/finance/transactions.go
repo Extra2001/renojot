@@ -115,7 +115,7 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 		stage = "full"
 	}
 	switch stage {
-	case "full", "deposit", "balance", "install", "other":
+	case "full", "deposit", "milestone", "balance", "install", "other":
 	default:
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_stage", "付款类型不正确", nil)
 	}
@@ -164,7 +164,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 	var (
 		errBadItem         = errors.New("bad_item")
 		errBadContract     = errors.New("bad_contract")
+		errContractVoided  = errors.New("contract_cancelled")
 		errBadOriginalTx   = errors.New("bad_original_tx")
+		errOriginalRev     = errors.New("original_reversed")
 		errRefundExceeds   = errors.New("refund_exceeds_original")
 		savedTx            *core.Record
 		linkedName         string
@@ -199,6 +201,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			if err != nil || origTx.GetString("project") != projectID || origTx.GetString("txType") != "expense" {
 				return errBadOriginalTx
 			}
+			if origTx.GetString("status") == "reversed" {
+				return errOriginalRev
+			}
 			prevRefunds, err := txApp.FindAllRecords(
 				"transactions",
 				dbx.HashExp{
@@ -212,6 +217,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			}
 			var refundedSum int64
 			for _, pr := range prevRefunds {
+				if pr.GetString("status") == "reversed" {
+					continue
+				}
 				refundedSum += int64(pr.GetInt("amountCents"))
 			}
 			if refundedSum+req.AmountCents > int64(origTx.GetInt("amountCents")) {
@@ -241,6 +249,9 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			cRec, err := txApp.FindRecordById("contracts", contractID)
 			if err != nil || cRec.GetString("project") != projectID {
 				return errBadContract
+			}
+			if txType == "expense" && cRec.GetString("status") == "cancelled" {
+				return errContractVoided
 			}
 			linkedName = cRec.GetString("title")
 			if category == "" {
@@ -291,8 +302,12 @@ func handleCreateTransaction(e *core.RequestEvent) error {
 			return authz.WriteError(e, http.StatusBadRequest, "invalid_item", "关联物品不存在或不属于当前项目", nil)
 		case errors.Is(err, errBadContract):
 			return authz.WriteError(e, http.StatusBadRequest, "invalid_contract", "关联合同不存在或不属于当前项目", nil)
+		case errors.Is(err, errContractVoided):
+			return authz.WriteError(e, http.StatusConflict, "contract_cancelled", "合同已作废，不能再记付款", nil)
 		case errors.Is(err, errBadOriginalTx):
 			return authz.WriteError(e, http.StatusBadRequest, "invalid_original_tx", "退款必须关联当前项目内的有效支出记录", nil)
+		case errors.Is(err, errOriginalRev):
+			return authz.WriteError(e, http.StatusBadRequest, "original_reversed", "原付款已冲正，不能发起退款", nil)
 		case errors.Is(err, errRefundExceeds):
 			return authz.WriteError(e, http.StatusBadRequest, "refund_exceeds_original", "累计退款金额不能超过原付款金额", nil)
 		default:
@@ -322,7 +337,14 @@ func applyPriceDrop(app core.App, refund, item *core.Record) error {
 		}
 		*total = max(0, *total-int64(refund.GetInt("amountCents")))
 	}
-	item.Set("confirmedTotalCentsStr", FormatOptionalInt64(total))
+	beforeRaw := item.GetString("confirmedTotalCentsStr")
+	afterRaw := FormatOptionalInt64(total)
+	refund.Set("itemPriceBeforeCentsStr", beforeRaw)
+	refund.Set("itemPriceAfterCentsStr", afterRaw)
+	if err := app.Save(refund); err != nil {
+		return err
+	}
+	item.Set("confirmedTotalCentsStr", afterRaw)
 	item.Set("revision", item.GetInt("revision")+1)
 	return app.Save(item)
 }
@@ -344,6 +366,9 @@ func handleSettleRefund(e *core.RequestEvent) error {
 		}
 		if rec.GetString("status") == "settled" {
 			return nil
+		}
+		if rec.GetString("status") == "reversed" {
+			return e.BadRequestError("已冲正的退款不能标记为已到账", nil)
 		}
 		if id := rec.GetString("item"); id != "" && rec.GetString("refundKind") == "price_drop" {
 			item, err := app.FindRecordById("items", id)
@@ -396,6 +421,10 @@ func SerializeTransaction(r *core.Record, targetName string) map[string]any {
 		"occurredAt":            r.GetString("occurredAt"),
 		"note":                  r.GetString("note"),
 		"clientOpId":            r.GetString("clientOpId"),
+		"reversedBy":            r.GetString("reversedBy"),
+		"reversedByName":        r.GetString("reversedByName"),
+		"reversedAt":            formatDateTimeField(r, "reversedAt"),
+		"reverseReason":         r.GetString("reverseReason"),
 		"created":               r.GetString("created"),
 	}
 }

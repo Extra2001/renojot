@@ -2,7 +2,7 @@
 
 ## 当前阶段
 
-- **当前版本**：客户端 `v1.3.0`、服务端仓库 `0.9.0-m9`（生产仍运行 `0.8.0-m8`，本次未部署新服务端）；CLI 最新构建 `v0.2.0`（未打标签/未发布）；默认项目配额保持不变。
+- **当前版本**：客户端 `v1.3.0`、服务端仓库 `0.9.0-m9`（生产仍运行 `0.8.0-m8`，本次未部署新服务端）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
 
 ## CLI 工具 v0.2.0 — Agent 适配与安全加固（2026-12-26）
 
@@ -14,7 +14,7 @@
 - **产品调研数据模型（最小服务端扩展）**：复用现有品牌/型号/规格/链接/优缺点/9 项毫米尺寸/安装说明/净空与报价来源日期字段；新增迁移 [1766300008_m9_candidate_info_idempotency.go](server/migrations/1766300008_m9_candidate_info_idempotency.go) 为候选型号增加 `infoSource`、`infoQueriedAt`、`infoVerified`（默认 false），CLI 增加 `--info-source`、`--info-queried-at`、`--info-verified`，DTO/物品详情返回；未核实信息默认 false，由 Skill 约束不得作为确定事实。服务端版本升至 `0.9.0-m9`；新增 [server/m9_test.go](server/m9_test.go)。
 - **持久化 E2E 与 CI**：新增 [cli/scripts/e2e.py](cli/scripts/e2e.py)（自动构建 CLI/服务端，在空闲端口与临时数据目录启动隔离服务端，覆盖认证/上下文/Schema、产品选型、采购录入、合同查询、财务录入、施工进度、导出、非交互拒绝、`--yes`/管道/环境变量/配置篡改绕过、PTY 人工确认与错误短语取消、幂等重复创建、P0 切服务器与密钥泄漏检查），已接入 [.github/workflows/checks.yml](.github/workflows/checks.yml) `cli` 任务与 [.github/workflows/cli-release.yml](.github/workflows/cli-release.yml) 发布前检查。
 - **测试证据**：CLI `gofmt -l .` 无输出、`go vet ./...` 通过、`go test -count=1 ./...` 全部通过（11 个测试文件、114 个顶层测试）、`go test -race -count=1 ./...` 全部通过；服务端 `gofmt -l .` 无输出、`go vet ./...` 通过、`go test -count=1 ./...` 全部通过。真实隔离 E2E 通过 172 项检查、77 条 CLI 命令：总 stdout 71,735 字节、stderr 4,600 字节、总耗时约 5.30s（平均 68.82ms/命令）；Schema 输出 root 4,825B / 组 1,908B / 单命令 3,183B；列表查询 pretty 1,684B / compact 1,246B / `--fields` 56B。本轮未修改 Flutter `client/`，未运行 Flutter 平台构建（仅构建 5 个 CLI 目标）。
-- **发布构建验证**：[build-release.sh](cli/scripts/build-release.sh) 默认与本地构建 `v0.2.0` 输出 5 个平台包（各含 `renojot`/`renojot.exe`、`README.md`、`API_COVERAGE.md`、`SECURITY_AUDIT.md`、`SKILL.md`、`LICENSE`）与 `SHA256SUMS.txt`；`shasum -a 256 -c` 全部 OK，文件格式核验为 Mach-O x86_64/arm64、静态 ELF x86-64/aarch64、PE32+ x86-64，darwin/arm64 实跑 `--version` 输出 `0.2.0` 且 `schema --compact` 正常输出。**尚未提交、打 `cli-v0.2.0` 标签、发布或部署**。
+- **发布构建验证与发布**：[build-release.sh](cli/scripts/build-release.sh) 默认与本地构建 `v0.2.0` 输出 5 个平台包（各含 `renojot`/`renojot.exe`、`README.md`、`API_COVERAGE.md`、`SECURITY_AUDIT.md`、`SKILL.md`、`LICENSE`）与 `SHA256SUMS.txt`；`shasum -a 256 -c` 全部 OK，文件格式核验为 Mach-O x86_64/arm64、静态 ELF x86-64/aarch64、PE32+ x86-64，darwin/arm64 实跑 `--version` 输出 `0.2.0` 且 `schema --compact` 正常输出。已提交 `29beced` 并打标签 `cli-v0.2.0` 推送；工作流 `RenoJot CLI release`（run `51903248104`）约 1m50s 成功发布 GitHub Release https://github.com/Extra2001/renojot/releases/tag/cli-v0.2.0 （标题「新家记 · RenoJot CLI v0.2.0」，`--latest=false`，应用 `v1.3.0` 仍为 Latest），包含 5 个平台包与 `SHA256SUMS.txt`；已下载 `RenoJot-CLI-v0.2.0-darwin-arm64.tar.gz` 与 `SHA256SUMS.txt`，校验通过、解压运行 `--version` 输出 `0.2.0` 且 `schema --compact` 正常；CI 内包含持久化隔离服务端 E2E。服务端 `0.9.0-m9` 仍仅在仓库，未部署。
 - **风险与未完成项**：TTY 确认不能防御可控制终端的 Agent，服务端 Agent 受限令牌与独立审批仅完成方案设计未实施；流水/合同/阶段/待办/验收/整改等编辑接口仍为最后写入生效（审计中提出 `expectedUpdatedAt` 方案，未实施）；服务端 `0.9.0-m9` 未部署到生产/未做迁移演练；CLI 仅 macOS arm64 实跑，其他平台仅交叉编译+格式校验，Windows 交互式终端确认未实测；发布工作流仍使用 `actions/checkout@v4`/`setup-go@v5`（Node 20 弃用注解）。
 
 ## CLI 工具 v0.1.0（2026-12-26）

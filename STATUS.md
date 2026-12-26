@@ -2,7 +2,14 @@
 
 ## 当前阶段
 
-- **当前版本**：客户端 `v1.4.0`（生产已部署）、服务端 `0.9.0-m9`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
+- **当前版本**：客户端 `v1.4.1`（生产已部署）、服务端 `0.9.0-m9`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
+
+## v1.4.1 发布（2026-12-26）
+
+- **版本与提交**：客户端升至 `1.4.1+6`，服务端保持 `0.9.0-m9`；提交 `0e01bdb`（瘦身打包脚本与文档）与 `07147a5`（版本升级）已推送 `main`，标签 `v1.4.1` 指向 `07147a5`。
+- **生产部署**：经 iLab 部署脚本生成并推送镜像 `registry.cn-beijing.aliyuncs.com/extra2001/renojot:07147a5894e058ea712d5c18c707be7d751f57ad`，部署前备份 `/home/ilab-deploy-backups/20261226T080312Z-599932-predeploy`；健康检查与网关重载完成。上线后 `/api/renovation/v1/health` 返回 `0.9.0-m9`，`/version.json` 返回 `1.4.1` / build `6`，根路径与 `/main.dart.js` 均返回 200。
+- **发布产物**：`RenoJot-v1.4.1-android.apk` 通用签名包 67.5MB（`versionName=1.4.1`、`versionCode=6`、ABI `arm64-v8a / armeabi-v7a / x86_64`、签名 `CN=RenoJot Android Release`，SHA-256 `a808d793bcef29ace320a93d10520e0d3113f490e9cb1f782b7ad94f8e7f380a`）；`RenoJot-v1.4.1-web.zip` 瘦身后 6.3MB / 27 个文件（SHA-256 `ed0d16b29431c2bb2c5353ede6ed81f4f9670deac607954392a37d954909c02d`），内含 `version.json` `1.4.1`/`6` 且接口指向生产地址；`SHA256SUMS.txt` 经 `shasum -a 256 -c` 校验通过。GitHub Release https://github.com/Extra2001/renojot/releases/tag/v1.4.1 已发布为 Latest，CLI Release 保持独立非 Latest。
+- **风险与未完成项**：部署脚本仍将完整 Web 构建目录（44.33MB，含未剔除的引擎变体与符号）打入生产镜像；线上静态资源仍未启用 gzip/brotli 与缓存头，首屏传输仍约 10MB（`main.dart.js` 4.5MB 与 `chromium/canvaskit.wasm` 5.46MB 均未压缩）；本次 Web 瘦身仅作用于 GitHub Release 的 zip，线上访客下载量需后续压缩优化后才下降；APK 未做真机安装复测；中文字体仍在运行时从 `fonts.gstatic.com` 按需拉取分片。
 
 ## Web 发布包瘦身（2026-12-26）
 

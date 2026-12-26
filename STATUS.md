@@ -2,7 +2,14 @@
 
 ## 当前阶段
 
-- **M6 低资源部署** 已完成服务端隔离实测及客户端流式导出，服务端 `0.7.0-m7`。已部署到 iLab，默认项目配额保持不变。
+- **当前版本**：客户端 `v1.3.0`、服务端 `0.8.0-m8`，已部署到 iLab；默认项目配额保持不变。
+
+## v1.3.0 发布（2026-12-26）
+
+- GitHub Release `v1.3.0` 已发布：https://github.com/Extra2001/renojot/releases/tag/v1.3.0 ，包含 `RenoJot-v1.3.0-android.apk`（通用 APK，`versionName=1.3.0`、`versionCode=4`，正式签名证书 `CN=RenoJot Android Release`，ABI `arm64-v8a / armeabi-v7a / x86_64`，SHA-256 `16697745df610cfd50925772aa62d6221945d969b3d2a4463170fca188f8e497`，接口指向 `https://renojot.lab.buaaer.top`）、`RenoJot-v1.3.0-web.zip`（正式 Web 构建，接口指向生产地址，SHA-256 `5ace278e55a9349052bd7f9dd340922aab8652602ca4cadf80df6101885db08e`）和 `SHA256SUMS.txt`。
+- 生产后端与 Web 使用提交 `91d9160` 构建镜像 `registry.cn-beijing.aliyuncs.com/extra2001/renojot:91d9160719a99dc0d2604302480eaf5250a38997` 并部署到 iLab；部署脚本完成 Go 模块校验/vet/测试、Flutter analyze/30 项测试与 Web 构建，部署前自动生成 MariaDB、运行时数据与生产 env 备份（`/home/ilab-deploy-backups/20261226T041300Z-456566-predeploy`）。上线后 `/api/renovation/v1/health` 返回版本 `0.8.0-m8`、状态 `ok`，`/version.json` 返回 `1.3.0` / build `4`，站点与 `/main.dart.js` 返回 200，线上脚本已包含「合同详情」「流水详情」「删除合同」等新前端内容。
+- 发布前验证通过：`dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（30 项全通过）、`gofmt -l .`（无输出）、`go test ./...`；APK 通过 `apksigner` 校验正式签名、`aapt2` 校验包名、版本与通用 ABI，Web 压缩包根目录与生产接口地址复核通过。
+- 版本：客户端升级至 `1.3.0+4`，服务端升级至 `0.8.0-m8`。
 
 ## 合同详情页与卡片精简（2026-12-26）
 

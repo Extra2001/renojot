@@ -30,6 +30,7 @@ An open-source, cross-platform home renovation planner for budgeting, shopping, 
 renojot/
 ├── client/          # Flutter 客户端（renojot）
 ├── server/          # Go + PocketBase 服务端（renojot-server）与迁移
+├── cli/             # Go 命令行工具（renojot），面向业主与 AI Agent
 ├── deploy/          # 生产反向代理参考配置（nginx.example.conf）
 ├── docs/            # 需求、工程设计、预算口径、开发计划与演示指南
 ├── fixtures/        # 测试样例数据（勿作为新用户默认数据）
@@ -118,6 +119,8 @@ flutter build web --dart-define=API_BASE_URL=http://127.0.0.1:8090
 | [START.md](START.md) | 阶段开工要求 |
 | [AGENTS.md](AGENTS.md) | 每次开发必须遵守的工程约束 |
 | [STATUS.md](STATUS.md) | 当前阶段、通过项、未验证平台与下一步 |
+| [cli/README.md](cli/README.md) | 命令行工具安装、登录、JSON 输出约定与 AI Agent 使用说明 |
+| [cli/API_COVERAGE.md](cli/API_COVERAGE.md) | 服务端接口与 CLI 命令逐项对照及验证清单 |
 | [docs/DEMO-M1.md](docs/DEMO-M1.md) | 5 分钟双账号实时同步与撤权演示手册 |
 | [docs/OPS-M4.md](docs/OPS-M4.md) | 公开试用前安全配置、热备与恢复演练手册 |
 | [docs/01-product.md](docs/01-product.md) | 业主端产品需求 |

@@ -19,6 +19,22 @@ jobs:
       - run: go test -race ./...
       - run: go build -o renojot-server .
       - run: python3 ../deploy/test_backup.py ./renojot-server
+  cli:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o renojot .
+      - run: ./scripts/build-release.sh 0.0.0-ci
   client:
     runs-on: ubuntu-latest
     defaults:

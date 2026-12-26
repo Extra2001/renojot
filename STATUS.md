@@ -4,6 +4,15 @@
 
 - **当前版本**：客户端 `v1.3.0`、服务端 `0.8.0-m8`，已部署到 iLab；默认项目配额保持不变。
 
+## CLI 工具 v0.1.0（2026-12-26）
+
+- **新增独立 Go CLI 模块**：`cli/`（`github.com/Extra2001/renojot/cli`，Go `1.27.0`，仅依赖 `spf13/cobra v1.10.2` 与 `golang.org/x/term v0.49.0`），通过现有 HTTP API 操作，不修改服务端进程、数据库或依赖。入口 [cli/main.go](cli/main.go)，核心 [cli/internal/core](cli/internal/core) 提供配置（`0600` 原子写入）、`--server`/`--token`/`--config` 与环境变量解析、PocketBase 登录、401 自动 `auth-refresh` 并重试一次（仅配置来源令牌写回配置）、JSON 请求/错误映射（保留大整数）、multipart 流式上传、流式下载（临时文件原子重命名）、`--dry-run`（敏感字段脱敏、不发请求）、`--yes` 确认拦截、统一 JSON 输出与退出码（0/1/2）。
+- **85 个接口逐项映射为 85 个叶子命令**：`auth`（登录/登出/校验/注册/找回密码/注销）、`health`、`projects`（项目、成员、邀请、转让、配额、日志、删除）、`records`（含照片/PDF 上传、追加/删除附件）、`items`（候选型号/报价/交底/记录关联/CSV 导入）、`budget`、`transactions`（幂等创建、更新、删除、到账、冲正）、`contracts`（合同与变更单全流程）、`stages`/`tasks`/`inspections`/`issues`、`export`（xlsx、archive、items/transactions/stage-report CSV）、`files`（文件令牌与受保护附件下载）。每条命令均有中文 `--help` 说明与示例；不可逆操作（删除、冲正、作废、审批、转让、撤销邀请、结算、注销）需 `--yes`，`projects delete` 另需 `--confirm-name`。接口对照清单见 [cli/API_COVERAGE.md](cli/API_COVERAGE.md)，安装/登录/Agent 使用说明见 [cli/README.md](cli/README.md)。SSE `/api/realtime` 未纳入 CLI（按 REST 轮询）。
+- **文档与仓库配置**：根 [README.md](README.md) 增加 `cli/` 目录与文档索引；[.gitignore](.gitignore) 忽略 `cli/renojot`、`cli/bin/` 与 `cli/build/`；[.github/workflows/checks.yml](.github/workflows/checks.yml) 的 `cli` 任务新增发布脚本构建验证，并新增 [.github/workflows/cli-release.yml](.github/workflows/cli-release.yml) 在 `cli-v*` 标签时构建并发布 CLI Release（`--latest=false`）。
+- **测试与验证**：CLI 目录运行 `gofmt -l .`（无输出）、`go vet ./...`、`go test -count=1 ./...`（9 个测试包、81 个顶层测试全部通过）、`go test -race ./...`（全部通过）、`go build`（通过）。另用隔离临时服务端二进制（`127.0.0.1:18090`、临时数据目录、提高测试限流）跑通真实 E2E 59 组检查：认证/令牌脱敏/刷新、项目成员与邀请/转让/移除、访客 403 与移除后 404 拒绝、记录 JSON 与 multipart/幂等/修订号、物品/候选尺寸清空/报价/交底/关联/CSV 导入（文件与标准输入）、预算、合同与变更单、流水幂等/退款到账与冲正/删除被退款或合同引用拦截（409）、施工阶段/待办/验收/整改全流转、五类导出落盘与 ZIP 结构、附件令牌下载字节一致、账号注销与登出；临时服务端与数据目录在验证后清理。本次未修改 `server/` 与 `client/`（工作区中其他并行改动未触碰）。
+- **发布二进制**：新增 [cli/scripts/build-release.sh](cli/scripts/build-release.sh)，固定 `CGO_ENABLED=0`、`-trimpath -buildvcs=false`，通过 `-ldflags -X github.com/Extra2001/renojot/cli/internal/core.Version=<版本>` 写入版本，生成 `darwin/amd64`、`darwin/arm64`、`linux/amd64`、`linux/arm64` 的 `.tar.gz` 与 `windows/amd64` 的 `.zip`（各含 `renojot`/`renojot.exe`、`README.md`、`API_COVERAGE.md`、`LICENSE`）及 `SHA256SUMS.txt`，输出到 `cli/build/release/cli-vX.Y.Z/`（已忽略）；密码隐藏输入改用 `golang.org/x/term`。本地构建 v0.1.0 共 5 个包并验证：`shasum -a 256 -c SHA256SUMS.txt` 全部 OK，归档内容与格式（Mach-O x86_64/arm64、静态 ELF x86-64/aarch64、PE32+ x86-64）校验通过，darwin/arm64 实跑 `--version` 输出 `0.1.0`，ldflags 注入 `9.9.9-test` 生效；`cli/README.md` 补充下载、校验、安装与 `cli-vX.Y.Z` 发布说明。
+- 风险：CLI 仅在本机 macOS arm64 实跑；darwin/amd64、linux/amd64、linux/arm64、windows/amd64 仅交叉编译并校验格式与校验和，未在对应系统实机执行；Windows 交互式密码控制台行为未实测（非交互建议 `--password-stdin`/`RENOJOT_PASSWORD`）；令牌保存在 `0600` 配置文件而非系统钥匙串，5 天过期且服务端无吊销端点；`archive_busy`/磁盘满 507、`items update --record-full-payment`、整改 `accept_with_defect` 等组合由单元测试覆盖但未在真实服务端 E2E 触发；E2E 脚本为本次临时验证脚本，未纳入仓库 CI；v0.1.0 发布包已生成于本地 `cli/build/release/cli-v0.1.0/`，尚未提交、打 `cli-v0.1.0` 标签或上传 GitHub Release；MCP 封装未提供。
+
 ## 验收与整改详情、编辑与删除（2026-12-26）
 
 - **修复空白留证框**：服务端 `loadSafeRecordSummary` 改为返回 `any`，未关联现场记录时序列化为 `null` 而非 `{}`，修复验收/整改列表与详情出现「验收留证 · ·」「整改前证据 · ·」空框的问题。客户端 `EvidenceRecordSummary.hasVisibleContent` 仅在有正文或附件时展示；共享组件 [site_evidence_preview.dart](client/lib/features/site/site_evidence_preview.dart) 统一使用「现场记录 / 整改前记录 / 整改后记录」标题，避免悬空分隔符，并可点击打开关联记录详情。
@@ -291,6 +300,9 @@ cd client && dart format lib test && flutter analyze && flutter test && flutter 
 # 5. 本地热备与恢复演练
 ./deploy/backup.sh ./server/renojot-data ./backups
 ./deploy/restore-drill.sh ./backups/<backup>.tar.gz ./server/renojot-server
+
+# 6. CLI 检查、测试与构建
+cd cli && gofmt -l . && go vet ./... && go test ./... && go build -o renojot .
 ```
 
 ## 未验证平台与已知缺口

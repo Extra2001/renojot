@@ -209,6 +209,204 @@ class _FakeSiteController extends SiteController {
   SiteState build() => _initial;
 }
 
+class _MutableSiteController extends SiteController {
+  _MutableSiteController(this._initial);
+  final SiteState _initial;
+  final List<String> calls = <String>[];
+
+  @override
+  SiteState build() => _initial;
+
+  @override
+  Future<void> updateInspection({
+    required String inspectionId,
+    required String stageName,
+    String roomName = '',
+    String wallLabel = '',
+    required String title,
+    required String result,
+    String recordId = '',
+    String notes = '',
+  }) async {
+    calls.add('update-inspection:$inspectionId');
+    final existing = state.inspections.firstWhere((i) => i.id == inspectionId);
+    final updated = SiteInspection(
+      id: existing.id,
+      authorName: existing.authorName,
+      stageName: stageName,
+      roomName: roomName,
+      wallLabel: wallLabel,
+      title: title,
+      result: result,
+      isReinspection: existing.isReinspection,
+      parentInspectionId: existing.parentInspectionId,
+      recordId: recordId,
+      visibility: existing.visibility,
+      notes: notes,
+      created: existing.created,
+      evidence: recordId == existing.recordId ? existing.evidence : null,
+    );
+    state = state.copyWith(
+      inspections: [
+        for (final i in state.inspections)
+          if (i.id == inspectionId) updated else i,
+      ],
+    );
+  }
+
+  @override
+  Future<void> deleteInspection(String inspectionId) async {
+    calls.add('delete-inspection:$inspectionId');
+    state = state.copyWith(
+      inspections: state.inspections
+          .where((i) => i.id != inspectionId)
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  Future<void> updateIssueDetails({
+    required String issueId,
+    required String title,
+    String description = '',
+    String stageName = '',
+    String roomName = '',
+    String wallLabel = '',
+    String assigneeId = '',
+    String dueDate = '',
+    String beforeRecordId = '',
+  }) async {
+    calls.add('update-issue:$issueId');
+    final existing = state.issues.firstWhere((i) => i.id == issueId);
+    final updated = SiteIssue(
+      id: existing.id,
+      inspectionId: existing.inspectionId,
+      stageName: stageName,
+      roomName: roomName,
+      wallLabel: wallLabel,
+      title: title,
+      description: description,
+      assigneeId: assigneeId,
+      assigneeName: assigneeId == existing.assigneeId
+          ? existing.assigneeName
+          : (assigneeId.isEmpty ? '' : '家人甲'),
+      dueDate: dueDate,
+      status: existing.status,
+      beforeRecordId: beforeRecordId,
+      afterRecordId: existing.afterRecordId,
+      feedbackNote: existing.feedbackNote,
+      reinspectionNote: existing.reinspectionNote,
+      visibility: existing.visibility,
+      created: existing.created,
+      history: [
+        ...existing.history,
+        const IssueHistoryItem(
+          action: 'edited',
+          actorName: '家人甲',
+          note: '更新整改信息',
+          at: '2026-12-26T04:40:00Z',
+        ),
+      ],
+      beforeEvidence: beforeRecordId == existing.beforeRecordId
+          ? existing.beforeEvidence
+          : null,
+      afterEvidence: existing.afterEvidence,
+    );
+    state = state.copyWith(
+      issues: [
+        for (final i in state.issues)
+          if (i.id == issueId) updated else i,
+      ],
+    );
+  }
+
+  @override
+  Future<void> deleteIssue(String issueId) async {
+    calls.add('delete-issue:$issueId');
+    state = state.copyWith(
+      issues: state.issues
+          .where((i) => i.id != issueId)
+          .toList(growable: false),
+    );
+  }
+}
+
+const _siteStages = [
+  SiteStage(
+    id: 's1',
+    name: '拆改',
+    sortOrder: 1,
+    status: 'in_progress',
+    visibility: 'shared',
+    notes: '',
+  ),
+  SiteStage(
+    id: 's2',
+    name: '水电',
+    sortOrder: 2,
+    status: 'pending',
+    visibility: 'shared',
+    notes: '',
+  ),
+];
+
+const _sampleEvidence = EvidenceRecordSummary(
+  id: 'r1',
+  authorName: '家人乙',
+  content: '主卧北墙封槽前冷热水管实拍',
+  roomName: '主卧',
+  wallLabel: '北墙',
+  stageName: '水电',
+  created: '2026-12-21T09:00:00Z',
+  attachments: [],
+);
+
+const _sampleInspection = SiteInspection(
+  id: 'ins1',
+  authorName: '家人甲',
+  stageName: '拆改',
+  roomName: '主卧',
+  wallLabel: '北墙',
+  title: '拆除验收',
+  result: 'pass',
+  isReinspection: false,
+  parentInspectionId: '',
+  recordId: 'r1',
+  visibility: 'shared',
+  notes: '墙体拆除到位',
+  created: '2026-12-26T04:20:00Z',
+  evidence: _sampleEvidence,
+);
+
+const _sampleIssue = SiteIssue(
+  id: 'issue1',
+  inspectionId: 'ins1',
+  stageName: '拆改',
+  roomName: '主卧',
+  wallLabel: '北墙',
+  title: '吊顶拆除重做',
+  description: '原状与拆除',
+  assigneeId: 'u1',
+  assigneeName: '家人甲',
+  dueDate: '2026-12-30',
+  status: 'open',
+  beforeRecordId: 'r1',
+  afterRecordId: '',
+  feedbackNote: '',
+  reinspectionNote: '',
+  visibility: 'shared',
+  created: '2026-12-26T04:30:00Z',
+  history: [
+    IssueHistoryItem(
+      action: 'created',
+      actorName: '家人甲',
+      note: '原状与拆除',
+      at: '2026-12-26T04:30:00Z',
+    ),
+  ],
+  beforeEvidence: _sampleEvidence,
+);
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -531,6 +729,186 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('冲正流水'), findsNothing);
     expect(find.byTooltip('标记已到账'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('验收与整改列表以紧凑卡片进入详情并保留完整操作', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      stages: _siteStages,
+      inspections: const [_sampleInspection],
+      issues: const [_sampleIssue],
+    );
+
+    await tester.tap(find.text('施工'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('验收'));
+    await tester.pumpAndSettle();
+    expect(find.text('拆除验收'), findsOneWidget);
+    expect(find.byTooltip('删除验收'), findsNothing);
+    expect(find.byTooltip('转整改事项'), findsNothing);
+    expect(find.textContaining('验收留证'), findsNothing);
+    expect(find.textContaining('现场记录'), findsNothing);
+    await tester.tap(find.text('拆除验收'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('验收详情'), findsOneWidget);
+    expect(find.byTooltip('编辑验收'), findsOneWidget);
+    expect(find.byTooltip('删除验收'), findsOneWidget);
+    expect(find.text('施工阶段'), findsOneWidget);
+    expect(find.text('拆改'), findsOneWidget);
+    expect(find.text('主卧 · 北墙'), findsOneWidget);
+    expect(find.text('墙体拆除到位'), findsOneWidget);
+    expect(find.textContaining('现场记录 · 家人乙'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整改 1'));
+    await tester.pumpAndSettle();
+    expect(find.text('吊顶拆除重做'), findsOneWidget);
+    expect(find.byTooltip('删除整改事项'), findsNothing);
+    expect(find.byTooltip('提交整改反馈'), findsNothing);
+    expect(find.byTooltip('复验通过'), findsNothing);
+    expect(find.textContaining('整改前证据'), findsNothing);
+    expect(find.textContaining('整改后证据'), findsNothing);
+    await tester.tap(find.text('吊顶拆除重做'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('整改详情'), findsOneWidget);
+    expect(find.byTooltip('编辑整改'), findsOneWidget);
+    expect(find.byTooltip('删除整改'), findsOneWidget);
+    expect(find.text('原状与拆除'), findsWidgets);
+    expect(find.textContaining('整改前记录 · 家人乙'), findsOneWidget);
+    expect(find.text('提交整改反馈'), findsOneWidget);
+    expect(find.text('复验通过'), findsOneWidget);
+    expect(find.text('退回重改'), findsOneWidget);
+    expect(find.text('带遗留项交付'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('验收支持在详情页编辑字段并删除', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late _MutableSiteController controller;
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(1280, 900),
+      1.0,
+      stages: _siteStages,
+      inspections: const [_sampleInspection],
+      siteControllerFactory: (state) =>
+          controller = _MutableSiteController(state),
+    );
+
+    await tester.tap(find.text('施工'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('验收'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('拆除验收'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('编辑验收'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('编辑节点验收'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '拆除验收'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '主卧'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '北墙'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '墙体拆除到位'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, '拆除验收'), '拆除验收（复检）');
+    await tester.enterText(find.widgetWithText(TextField, '墙体拆除到位'), '复查通过');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('update-inspection:ins1'));
+    expect(find.text('已保存修改'), findsOneWidget);
+    expect(find.text('拆除验收（复检）'), findsOneWidget);
+    expect(find.text('复查通过'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除验收'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这条验收记录？'), findsOneWidget);
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('delete-inspection:ins1'));
+    expect(find.text('已删除验收记录'), findsOneWidget);
+    expect(find.text('验收详情'), findsNothing);
+    expect(find.text('拆除验收（复检）'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('整改支持在详情页编辑字段并删除', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late _MutableSiteController controller;
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(1280, 900),
+      1.0,
+      stages: _siteStages,
+      issues: const [_sampleIssue],
+      siteControllerFactory: (state) =>
+          controller = _MutableSiteController(state),
+    );
+
+    await tester.tap(find.text('施工'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整改 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('吊顶拆除重做'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('编辑整改'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('编辑整改事项'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '吊顶拆除重做'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '原状与拆除'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '主卧'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '北墙'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '2026-12-30'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, '吊顶拆除重做'),
+      '吊顶拆除重做（调整）',
+    );
+    await tester.enterText(find.widgetWithText(TextField, '原状与拆除'), '调整后的整改描述');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('update-issue:issue1'));
+    expect(find.text('已保存修改'), findsOneWidget);
+    expect(find.text('吊顶拆除重做（调整）'), findsOneWidget);
+    expect(find.text('调整后的整改描述'), findsOneWidget);
+    expect(find.text('更新整改信息'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除整改'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这条整改事项？'), findsOneWidget);
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('delete-issue:issue1'));
+    expect(find.text('已删除整改事项'), findsOneWidget);
+    expect(find.text('整改详情'), findsNothing);
+    expect(find.text('吊顶拆除重做（调整）'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -1343,6 +1721,9 @@ Future<void> _pumpSignedInApp(
   List<ProcurementItem>? items,
   List<LedgerTransaction>? transactions,
   List<SiteStage>? stages,
+  List<SiteInspection>? inspections,
+  List<SiteIssue>? issues,
+  SiteController Function(SiteState state)? siteControllerFactory,
   FinanceController Function(FinanceState state)? financeControllerFactory,
 }) async {
   const user = UserProfile(id: 'u1', email: 'jia@example.test', name: '家人甲');
@@ -1535,6 +1916,17 @@ Future<void> _pumpSignedInApp(
   );
 
   final effectiveItems = items ?? const <ProcurementItem>[sampleItem];
+  final resolvedIssues = issues ?? const <SiteIssue>[];
+  final effectiveSiteState = SiteState(
+    projectId: 'p1',
+    stages: stages ?? const [],
+    tasks: sampleTasks,
+    inspections: inspections ?? const [],
+    issues: resolvedIssues,
+    unresolvedIssueCount: issues == null
+        ? 1
+        : resolvedIssues.where((i) => i.isUnresolved).length,
+  );
 
   await tester.pumpWidget(
     ProviderScope(
@@ -1594,14 +1986,9 @@ Future<void> _pumpSignedInApp(
               : _FakeFinanceController(financeState),
         ),
         siteControllerProvider.overrideWith(
-          () => _FakeSiteController(
-            SiteState(
-              projectId: 'p1',
-              stages: stages ?? const [],
-              tasks: sampleTasks,
-              unresolvedIssueCount: 1,
-            ),
-          ),
+          () => siteControllerFactory != null
+              ? siteControllerFactory(effectiveSiteState)
+              : _FakeSiteController(effectiveSiteState),
         ),
       ],
       child: MediaQuery(

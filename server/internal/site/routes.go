@@ -49,6 +49,7 @@ func RegisterRoutes(se *core.ServeEvent) {
 	// 施工验收与分次复验（原记录不可被复验覆盖）
 	authed.GET("/projects/{id}/inspections", handleListInspections)
 	authed.POST("/projects/{id}/inspections", handleCreateInspection)
+	authed.PATCH("/projects/{id}/inspections/{inspectionId}", handleUpdateInspection)
 	authed.DELETE("/projects/{id}/inspections/{inspectionId}", handleDeleteInspection)
 
 	// 整改事项与复验轨迹（保留整改前后两批照片，工长仅可反馈分配给自己的事项）
@@ -484,6 +485,89 @@ func handleCreateInspection(e *core.RequestEvent) error {
 	return e.JSON(http.StatusCreated, serializeInspection(e.App, projectID, ins, true))
 }
 
+type updateInspectionReq struct {
+	StageName *string `json:"stageName"`
+	RoomName  *string `json:"roomName"`
+	WallLabel *string `json:"wallLabel"`
+	Title     *string `json:"title"`
+	Result    *string `json:"result"`
+	RecordID  *string `json:"recordId"`
+	Notes     *string `json:"notes"`
+}
+
+func handleUpdateInspection(e *core.RequestEvent) error {
+	projectID := e.Request.PathValue("id")
+	inspectionID := e.Request.PathValue("inspectionId")
+	if _, err := authz.RequireFamilyMember(e, projectID); err != nil {
+		return err
+	}
+	ins, err := e.App.FindRecordById("inspections", inspectionID)
+	if err != nil || ins.GetString("project") != projectID {
+		return e.NotFoundError("验收记录不存在", nil)
+	}
+	var req updateInspectionReq
+	if err := e.BindBody(&req); err != nil {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_body", "请求参数格式不正确", nil)
+	}
+
+	stageName := ins.GetString("stageName")
+	if req.StageName != nil {
+		stageName = strings.TrimSpace(*req.StageName)
+	}
+	title := ins.GetString("title")
+	if req.Title != nil {
+		title = strings.TrimSpace(*req.Title)
+	}
+	if stageName == "" || title == "" {
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_input", "请填写阶段与验收检查项名称", nil)
+	}
+	result := ins.GetString("result")
+	if req.Result != nil {
+		result = strings.TrimSpace(*req.Result)
+	}
+	if result == "" {
+		result = "pending"
+	}
+	switch result {
+	case "pending", "pass", "fail", "na":
+	default:
+		return authz.WriteError(e, http.StatusBadRequest, "invalid_result", "验收结论无效", nil)
+	}
+
+	recordID := ins.GetString("record")
+	if req.RecordID != nil {
+		recordID = strings.TrimSpace(*req.RecordID)
+	}
+	if recordID != "" {
+		rec, rErr := e.App.FindRecordById("records", recordID)
+		if rErr != nil || rec.GetString("project") != projectID {
+			return authz.WriteError(e, http.StatusBadRequest, "invalid_record", "关联现场记录不存在或不属于当前项目", nil)
+		}
+		// 验收记录沿用原可见范围；共享验收不允许关联仅家庭可见的私密记录。
+		if ins.GetString("visibility") != "family" && rec.GetString("visibility") != "shared" {
+			return authz.WriteError(e, http.StatusBadRequest, "visibility_mismatch", "共享验收项不能关联仅家庭可见的私密记录，请先选择共享施工记录", nil)
+		}
+	}
+
+	ins.Set("stageName", stageName)
+	ins.Set("title", title)
+	ins.Set("result", result)
+	ins.Set("record", recordID)
+	if req.RoomName != nil {
+		ins.Set("roomName", strings.TrimSpace(*req.RoomName))
+	}
+	if req.WallLabel != nil {
+		ins.Set("wallLabel", strings.TrimSpace(*req.WallLabel))
+	}
+	if req.Notes != nil {
+		ins.Set("notes", strings.TrimSpace(*req.Notes))
+	}
+	if err := e.App.Save(ins); err != nil {
+		return e.InternalServerError("更新验收记录失败", err)
+	}
+	return e.JSON(http.StatusOK, serializeInspection(e.App, projectID, ins, true))
+}
+
 // ===== 整改与复验（保留前后两批照片，工长仅可反馈分配给自己的事项） =====
 
 type issueHistoryEntry struct {
@@ -623,10 +707,18 @@ func handleCreateIssue(e *core.RequestEvent) error {
 }
 
 type updateIssueReq struct {
-	Action           string `json:"action"` // submit_fix | verify_pass | verify_fail | accept_with_defect
-	AfterRecordID    string `json:"afterRecordId"`
-	FeedbackNote     string `json:"feedbackNote"`
-	ReinspectionNote string `json:"reinspectionNote"`
+	Action           string  `json:"action"` // submit_fix | verify_pass | verify_fail | accept_with_defect | edit
+	AfterRecordID    string  `json:"afterRecordId"`
+	FeedbackNote     string  `json:"feedbackNote"`
+	ReinspectionNote string  `json:"reinspectionNote"`
+	Title            *string `json:"title"`
+	Description      *string `json:"description"`
+	StageName        *string `json:"stageName"`
+	RoomName         *string `json:"roomName"`
+	WallLabel        *string `json:"wallLabel"`
+	AssigneeID       *string `json:"assigneeId"`
+	DueDate          *string `json:"dueDate"`
+	BeforeRecordID   *string `json:"beforeRecordId"`
 }
 
 func handleUpdateIssue(e *core.RequestEvent) error {
@@ -658,6 +750,69 @@ func handleUpdateIssue(e *core.RequestEvent) error {
 	actorName := authz.DisplayNameForUser(e.Auth)
 
 	switch req.Action {
+	case "edit":
+		if !member.IsFamilyMember() {
+			return e.ForbiddenError("仅家庭成员可编辑整改事项", nil)
+		}
+		if req.Title != nil {
+			title := strings.TrimSpace(*req.Title)
+			if title == "" {
+				return authz.WriteError(e, http.StatusBadRequest, "invalid_title", "请填写整改事项标题", nil)
+			}
+			iss.Set("title", title)
+		}
+		if req.Description != nil {
+			iss.Set("description", strings.TrimSpace(*req.Description))
+		}
+		if req.StageName != nil {
+			iss.Set("stageName", strings.TrimSpace(*req.StageName))
+		}
+		if req.RoomName != nil {
+			iss.Set("roomName", strings.TrimSpace(*req.RoomName))
+		}
+		if req.WallLabel != nil {
+			iss.Set("wallLabel", strings.TrimSpace(*req.WallLabel))
+		}
+		if req.DueDate != nil {
+			iss.Set("dueDate", strings.TrimSpace(*req.DueDate))
+		}
+		if req.AssigneeID != nil {
+			aid := strings.TrimSpace(*req.AssigneeID)
+			if aid == "" {
+				iss.Set("assignee", "")
+				iss.Set("assigneeName", "")
+			} else {
+				if !authz.IsActiveMember(e.App, projectID, aid) {
+					return authz.WriteError(e, http.StatusBadRequest, "invalid_assignee", "责任人必须是当前项目成员", nil)
+				}
+				iss.Set("assignee", aid)
+				assigneeName := ""
+				if u, uErr := e.App.FindRecordById("users", aid); uErr == nil {
+					assigneeName = authz.DisplayNameForUser(u)
+				}
+				iss.Set("assigneeName", assigneeName)
+			}
+		}
+		if req.BeforeRecordID != nil {
+			beforeID := strings.TrimSpace(*req.BeforeRecordID)
+			if beforeID != "" {
+				rec, rErr := e.App.FindRecordById("records", beforeID)
+				if rErr != nil || rec.GetString("project") != projectID {
+					return authz.WriteError(e, http.StatusBadRequest, "invalid_record", "整改前记录不存在或不属于当前项目", nil)
+				}
+				if iss.GetString("visibility") != "family" && rec.GetString("visibility") != "shared" {
+					return authz.WriteError(e, http.StatusBadRequest, "visibility_mismatch", "共享整改项不能关联仅家庭可见的私密记录", nil)
+				}
+			}
+			iss.Set("beforeRecord", beforeID)
+		}
+		history = append(history, issueHistoryEntry{
+			Action:    "edited",
+			ActorName: actorName,
+			Note:      "更新整改信息",
+			At:        time.Now().UTC().Format(time.RFC3339),
+		})
+
 	case "submit_fix":
 		// 外部协作者仅可反馈分配给自己的整改事项
 		if !member.IsFamilyMember() {
@@ -910,7 +1065,7 @@ func serializeIssue(app core.App, projectID string, r *core.Record, isFamily boo
 }
 
 // loadSafeRecordSummary resolves a linked record ONLY if it belongs to the project AND satisfies caller's visibility.
-func loadSafeRecordSummary(app core.App, projectID, recordID string, isFamily bool) map[string]any {
+func loadSafeRecordSummary(app core.App, projectID, recordID string, isFamily bool) any {
 	if recordID == "" {
 		return nil
 	}

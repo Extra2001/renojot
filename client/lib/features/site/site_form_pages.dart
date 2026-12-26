@@ -7,29 +7,35 @@ import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/site/site_controller.dart';
 
-Future<void> openAddInspectionPage(
+Future<bool?> openInspectionFormPage(
   BuildContext context, {
   required List<SiteStage> stages,
+  SiteInspection? editing,
   String initialStageName = '',
 }) {
-  return Navigator.of(context, rootNavigator: true).push<void>(
+  return Navigator.of(context, rootNavigator: true).push<bool>(
     MaterialPageRoute(
-      builder: (_) =>
-          AddInspectionPage(stages: stages, initialStageName: initialStageName),
+      builder: (_) => InspectionFormPage(
+        stages: stages,
+        editing: editing,
+        initialStageName: initialStageName,
+      ),
     ),
   );
 }
 
-Future<void> openAddIssuePage(
+Future<bool?> openIssueFormPage(
   BuildContext context, {
   required List<SiteStage> stages,
+  SiteIssue? editing,
   SiteInspection? fromInspection,
   String initialStageName = '',
 }) {
-  return Navigator.of(context, rootNavigator: true).push<void>(
+  return Navigator.of(context, rootNavigator: true).push<bool>(
     MaterialPageRoute(
-      builder: (_) => AddIssuePage(
+      builder: (_) => IssueFormPage(
         stages: stages,
+        editing: editing,
         fromInspection: fromInspection,
         initialStageName: initialStageName,
       ),
@@ -236,22 +242,25 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
   }
 }
 
-class AddInspectionPage extends ConsumerStatefulWidget {
-  const AddInspectionPage({
+class InspectionFormPage extends ConsumerStatefulWidget {
+  const InspectionFormPage({
     super.key,
     required this.stages,
+    this.editing,
     this.initialStageName = '',
   });
 
   final List<SiteStage> stages;
+  final SiteInspection? editing;
   final String initialStageName;
 
   @override
-  ConsumerState<AddInspectionPage> createState() => _AddInspectionPageState();
+  ConsumerState<InspectionFormPage> createState() => _InspectionFormPageState();
 }
 
-class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
+class _InspectionFormPageState extends ConsumerState<InspectionFormPage> {
   final _titleCtrl = TextEditingController();
+  final _stageCtrl = TextEditingController();
   final _roomCtrl = TextEditingController();
   final _wallCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
@@ -264,16 +273,27 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialStageName.isNotEmpty) {
+    final editing = widget.editing;
+    if (editing != null) {
+      _titleCtrl.text = editing.title;
+      _stageName = editing.stageName;
+      _roomCtrl.text = editing.roomName;
+      _wallCtrl.text = editing.wallLabel;
+      _notesCtrl.text = editing.notes;
+      _result = editing.result;
+      _recordId = editing.recordId;
+    } else if (widget.initialStageName.isNotEmpty) {
       _stageName = widget.initialStageName;
     } else if (widget.stages.isNotEmpty) {
       _stageName = widget.stages.first.name;
     }
+    _stageCtrl.text = _stageName;
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
+    _stageCtrl.dispose();
     _roomCtrl.dispose();
     _wallCtrl.dispose();
     _notesCtrl.dispose();
@@ -282,8 +302,13 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
 
   Future<void> _submit() async {
     final title = _titleCtrl.text.trim();
+    final stageName = _stageName.trim();
     if (title.isEmpty) {
       setState(() => _err = '请输入验收项名称');
+      return;
+    }
+    if (stageName.isEmpty) {
+      setState(() => _err = '请选择或填写施工阶段');
       return;
     }
     setState(() {
@@ -291,18 +316,34 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
       _err = null;
     });
     try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .createInspection(
-            stageName: _stageName,
-            roomName: _roomCtrl.text.trim(),
-            wallLabel: _wallCtrl.text.trim(),
-            title: title,
-            result: _result,
-            recordId: _recordId,
-            notes: _notesCtrl.text.trim(),
-          );
-      if (mounted) Navigator.of(context).pop();
+      final editing = widget.editing;
+      if (editing == null) {
+        await ref
+            .read(siteControllerProvider.notifier)
+            .createInspection(
+              stageName: stageName,
+              roomName: _roomCtrl.text.trim(),
+              wallLabel: _wallCtrl.text.trim(),
+              title: title,
+              result: _result,
+              recordId: _recordId,
+              notes: _notesCtrl.text.trim(),
+            );
+      } else {
+        await ref
+            .read(siteControllerProvider.notifier)
+            .updateInspection(
+              inspectionId: editing.id,
+              stageName: stageName,
+              roomName: _roomCtrl.text.trim(),
+              wallLabel: _wallCtrl.text.trim(),
+              title: title,
+              result: _result,
+              recordId: _recordId,
+              notes: _notesCtrl.text.trim(),
+            );
+      }
+      if (mounted) Navigator.of(context).pop(true);
     } on AppError catch (e) {
       if (mounted) setState(() => _err = e.message);
     } finally {
@@ -312,9 +353,22 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.editing;
     final records = ref.read(recordControllerProvider).records;
+    final stageNames = [for (final s in widget.stages) s.name];
+    if (_stageName.isNotEmpty && !stageNames.contains(_stageName)) {
+      stageNames.add(_stageName);
+    }
+    final recordOptions = records.take(20).toList();
+    if (_recordId.isNotEmpty && !recordOptions.any((r) => r.id == _recordId)) {
+      final selected = records.where((r) => r.id == _recordId);
+      if (selected.isNotEmpty) recordOptions.add(selected.first);
+    }
+    final missingRecord =
+        _recordId.isNotEmpty && !recordOptions.any((r) => r.id == _recordId);
+
     return AppFormPage(
-      title: '新增节点验收',
+      title: editing == null ? '新增节点验收' : '编辑节点验收',
       error: _err,
       submitLabel: '保存',
       submitting: _saving,
@@ -324,26 +378,32 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
         children: [
           TextField(
             controller: _titleCtrl,
-            autofocus: true,
+            autofocus: editing == null,
             decoration: InputDecoration(label: requiredLabel(context, '验收项')),
           ),
           const SizedBox(height: 12),
-          if (widget.stages.isNotEmpty) ...[
+          if (stageNames.isNotEmpty)
             DropdownButtonFormField<String>(
-              initialValue: widget.stages.any((s) => s.name == _stageName)
-                  ? _stageName
-                  : '',
+              initialValue: _stageName.isNotEmpty ? _stageName : null,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '施工阶段'),
+              decoration: InputDecoration(
+                label: requiredLabel(context, '施工阶段'),
+              ),
               items: [
-                const DropdownMenuItem(value: '', child: Text('不限阶段')),
-                for (final s in widget.stages)
-                  DropdownMenuItem(value: s.name, child: Text(s.name)),
+                for (final name in stageNames)
+                  DropdownMenuItem(value: name, child: Text(name)),
               ],
               onChanged: (v) => setState(() => _stageName = v ?? ''),
+            )
+          else
+            TextField(
+              controller: _stageCtrl,
+              decoration: InputDecoration(
+                label: requiredLabel(context, '施工阶段'),
+              ),
+              onChanged: (v) => _stageName = v,
             ),
-            const SizedBox(height: 12),
-          ],
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _result,
             isExpanded: true,
@@ -360,7 +420,8 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
           ),
           const SizedBox(height: 8),
           OptionalFormSection(
-            title: '位置、留证与说明',
+            title: '位置、记录与说明',
+            initiallyExpanded: editing != null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -373,23 +434,31 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
                   controller: _wallCtrl,
                   decoration: const InputDecoration(labelText: '墙面'),
                 ),
-                if (records.isNotEmpty) ...[
+                if (records.isNotEmpty || missingRecord) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: records.any((r) => r.id == _recordId)
-                        ? _recordId
-                        : '',
+                    initialValue: _recordId.isNotEmpty ? _recordId : null,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: '现场留证'),
+                    decoration: const InputDecoration(labelText: '关联现场记录'),
                     items: [
                       const DropdownMenuItem(value: '', child: Text('暂不关联')),
-                      for (final r in records.take(20))
+                      for (final r in recordOptions)
                         DropdownMenuItem(
                           value: r.id,
                           child: Text(
                             r.content.isNotEmpty
                                 ? r.content
                                 : '现场照片（${r.attachments.length} 张）',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      if (missingRecord)
+                        DropdownMenuItem(
+                          value: _recordId,
+                          child: Text(
+                            editing?.evidence?.content.isNotEmpty == true
+                                ? editing!.evidence!.content
+                                : '原关联记录',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -412,25 +481,28 @@ class _AddInspectionPageState extends ConsumerState<AddInspectionPage> {
   }
 }
 
-class AddIssuePage extends ConsumerStatefulWidget {
-  const AddIssuePage({
+class IssueFormPage extends ConsumerStatefulWidget {
+  const IssueFormPage({
     super.key,
     required this.stages,
+    this.editing,
     this.fromInspection,
     this.initialStageName = '',
   });
 
   final List<SiteStage> stages;
+  final SiteIssue? editing;
   final SiteInspection? fromInspection;
   final String initialStageName;
 
   @override
-  ConsumerState<AddIssuePage> createState() => _AddIssuePageState();
+  ConsumerState<IssueFormPage> createState() => _IssueFormPageState();
 }
 
-class _AddIssuePageState extends ConsumerState<AddIssuePage> {
+class _IssueFormPageState extends ConsumerState<IssueFormPage> {
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
+  final _stageCtrl = TextEditingController();
   final _roomCtrl = TextEditingController();
   final _wallCtrl = TextEditingController();
   final _dueCtrl = TextEditingController();
@@ -443,8 +515,18 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
   @override
   void initState() {
     super.initState();
+    final editing = widget.editing;
     final ins = widget.fromInspection;
-    if (ins != null) {
+    if (editing != null) {
+      _titleCtrl.text = editing.title;
+      _descCtrl.text = editing.description;
+      _stageName = editing.stageName;
+      _roomCtrl.text = editing.roomName;
+      _wallCtrl.text = editing.wallLabel;
+      _assigneeId = editing.assigneeId;
+      _beforeRecordId = editing.beforeRecordId;
+      _dueCtrl.text = editing.dueDate;
+    } else if (ins != null) {
       _titleCtrl.text = '${ins.title} 整改';
       _stageName = ins.stageName;
       _roomCtrl.text = ins.roomName;
@@ -455,12 +537,14 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
     } else if (widget.stages.isNotEmpty) {
       _stageName = widget.stages.first.name;
     }
+    _stageCtrl.text = _stageName;
   }
 
   @override
   void dispose() {
     _titleCtrl.dispose();
     _descCtrl.dispose();
+    _stageCtrl.dispose();
     _roomCtrl.dispose();
     _wallCtrl.dispose();
     _dueCtrl.dispose();
@@ -478,20 +562,37 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
       _err = null;
     });
     try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .createIssue(
-            inspectionId: widget.fromInspection?.id ?? '',
-            stageName: _stageName,
-            roomName: _roomCtrl.text.trim(),
-            wallLabel: _wallCtrl.text.trim(),
-            title: title,
-            description: _descCtrl.text.trim(),
-            assigneeId: _assigneeId,
-            dueDate: _dueCtrl.text.trim(),
-            beforeRecordId: _beforeRecordId,
-          );
-      if (mounted) Navigator.of(context).pop();
+      final editing = widget.editing;
+      if (editing == null) {
+        await ref
+            .read(siteControllerProvider.notifier)
+            .createIssue(
+              inspectionId: widget.fromInspection?.id ?? '',
+              stageName: _stageName.trim(),
+              roomName: _roomCtrl.text.trim(),
+              wallLabel: _wallCtrl.text.trim(),
+              title: title,
+              description: _descCtrl.text.trim(),
+              assigneeId: _assigneeId,
+              dueDate: _dueCtrl.text.trim(),
+              beforeRecordId: _beforeRecordId,
+            );
+      } else {
+        await ref
+            .read(siteControllerProvider.notifier)
+            .updateIssueDetails(
+              issueId: editing.id,
+              title: title,
+              description: _descCtrl.text.trim(),
+              stageName: _stageName.trim(),
+              roomName: _roomCtrl.text.trim(),
+              wallLabel: _wallCtrl.text.trim(),
+              assigneeId: _assigneeId,
+              dueDate: _dueCtrl.text.trim(),
+              beforeRecordId: _beforeRecordId,
+            );
+      }
+      if (mounted) Navigator.of(context).pop(true);
     } on AppError catch (e) {
       if (mounted) setState(() => _err = e.message);
     } finally {
@@ -501,11 +602,27 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.editing;
     final members = ref.read(projectControllerProvider).members;
     final records = ref.read(recordControllerProvider).records;
+    final stageNames = [for (final s in widget.stages) s.name];
+    if (_stageName.isNotEmpty && !stageNames.contains(_stageName)) {
+      stageNames.add(_stageName);
+    }
+    final missingAssignee =
+        _assigneeId.isNotEmpty && !members.any((m) => m.userId == _assigneeId);
+    final recordOptions = records.take(20).toList();
+    if (_beforeRecordId.isNotEmpty &&
+        !recordOptions.any((r) => r.id == _beforeRecordId)) {
+      final selected = records.where((r) => r.id == _beforeRecordId);
+      if (selected.isNotEmpty) recordOptions.add(selected.first);
+    }
+    final missingRecord =
+        _beforeRecordId.isNotEmpty &&
+        !recordOptions.any((r) => r.id == _beforeRecordId);
 
     return AppFormPage(
-      title: '新增整改事项',
+      title: editing == null ? '新增整改事项' : '编辑整改事项',
       error: _err,
       submitLabel: '保存',
       submitting: _saving,
@@ -515,7 +632,7 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
         children: [
           TextField(
             controller: _titleCtrl,
-            autofocus: true,
+            autofocus: editing == null,
             decoration: InputDecoration(label: requiredLabel(context, '整改事项')),
           ),
           const SizedBox(height: 12),
@@ -524,10 +641,28 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
             maxLines: 3,
             decoration: const InputDecoration(labelText: '问题描述'),
           ),
+          const SizedBox(height: 12),
+          if (stageNames.isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: _stageName.isNotEmpty ? _stageName : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '施工阶段'),
+              items: [
+                for (final name in stageNames)
+                  DropdownMenuItem(value: name, child: Text(name)),
+              ],
+              onChanged: (v) => setState(() => _stageName = v ?? ''),
+            )
+          else
+            TextField(
+              controller: _stageCtrl,
+              decoration: const InputDecoration(labelText: '施工阶段'),
+              onChanged: (v) => _stageName = v,
+            ),
           const SizedBox(height: 8),
           OptionalFormSection(
             title: '位置、指派与期限',
-            initiallyExpanded: widget.fromInspection != null,
+            initiallyExpanded: editing != null || widget.fromInspection != null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -540,12 +675,10 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
                   controller: _wallCtrl,
                   decoration: const InputDecoration(labelText: '墙面'),
                 ),
-                if (members.isNotEmpty) ...[
+                if (members.isNotEmpty || missingAssignee) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: members.any((m) => m.userId == _assigneeId)
-                        ? _assigneeId
-                        : '',
+                    initialValue: _assigneeId,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: '负责人'),
                     items: [
@@ -555,27 +688,44 @@ class _AddIssuePageState extends ConsumerState<AddIssuePage> {
                           value: m.userId,
                           child: Text('${m.name}（${m.roleLabel}）'),
                         ),
+                      if (missingAssignee)
+                        DropdownMenuItem(
+                          value: _assigneeId,
+                          child: Text(
+                            editing?.assigneeName.isNotEmpty == true
+                                ? editing!.assigneeName
+                                : '原负责人',
+                          ),
+                        ),
                     ],
                     onChanged: (v) => setState(() => _assigneeId = v ?? ''),
                   ),
                 ],
-                if (records.isNotEmpty) ...[
+                if (records.isNotEmpty || missingRecord) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                    initialValue: records.any((r) => r.id == _beforeRecordId)
-                        ? _beforeRecordId
-                        : '',
+                    initialValue: _beforeRecordId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: '整改前照片'),
+                    decoration: const InputDecoration(labelText: '整改前记录'),
                     items: [
                       const DropdownMenuItem(value: '', child: Text('暂不关联')),
-                      for (final r in records.take(20))
+                      for (final r in recordOptions)
                         DropdownMenuItem(
                           value: r.id,
                           child: Text(
                             r.content.isNotEmpty
                                 ? r.content
                                 : '现场照片（${r.attachments.length} 张）',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      if (missingRecord)
+                        DropdownMenuItem(
+                          value: _beforeRecordId,
+                          child: Text(
+                            editing?.beforeEvidence?.content.isNotEmpty == true
+                                ? editing!.beforeEvidence!.content
+                                : '原关联记录',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),

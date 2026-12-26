@@ -105,6 +105,9 @@ class EvidenceRecordSummary {
   final String created;
   final List<RecordAttachment> attachments;
 
+  bool get hasVisibleContent =>
+      content.trim().isNotEmpty || attachments.isNotEmpty;
+
   factory EvidenceRecordSummary.fromJson(Map<String, dynamic> json) {
     final rawAtts = json['attachments'] as List? ?? const [];
     return EvidenceRecordSummary(

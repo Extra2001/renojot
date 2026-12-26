@@ -247,6 +247,34 @@ class SiteController extends Notifier<SiteState> {
     await refresh(projectId: pid, silent: true);
   }
 
+  Future<void> updateInspection({
+    required String inspectionId,
+    required String stageName,
+    String roomName = '',
+    String wallLabel = '',
+    required String title,
+    required String result,
+    String recordId = '',
+    String notes = '',
+  }) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref
+        .read(siteRepositoryProvider)
+        .updateInspection(
+          projectId: pid,
+          inspectionId: inspectionId,
+          stageName: stageName,
+          roomName: roomName,
+          wallLabel: wallLabel,
+          title: title,
+          result: result,
+          recordId: recordId,
+          notes: notes,
+        );
+    await refresh(projectId: pid, silent: true);
+  }
+
   Future<void> deleteInspection(String inspectionId) async {
     final pid = state.projectId;
     if (pid == null) return;
@@ -282,6 +310,36 @@ class SiteController extends Notifier<SiteState> {
           dueDate: dueDate,
           beforeRecordId: beforeRecordId,
           visibility: visibility,
+        );
+    await refresh(projectId: pid, silent: true);
+  }
+
+  Future<void> updateIssueDetails({
+    required String issueId,
+    required String title,
+    String description = '',
+    String stageName = '',
+    String roomName = '',
+    String wallLabel = '',
+    String assigneeId = '',
+    String dueDate = '',
+    String beforeRecordId = '',
+  }) async {
+    final pid = state.projectId;
+    if (pid == null) return;
+    await ref
+        .read(siteRepositoryProvider)
+        .updateIssueDetails(
+          projectId: pid,
+          issueId: issueId,
+          title: title,
+          description: description,
+          stageName: stageName,
+          roomName: roomName,
+          wallLabel: wallLabel,
+          assigneeId: assigneeId,
+          dueDate: dueDate,
+          beforeRecordId: beforeRecordId,
         );
     await refresh(projectId: pid, silent: true);
   }

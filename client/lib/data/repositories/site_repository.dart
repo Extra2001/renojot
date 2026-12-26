@@ -226,6 +226,37 @@ class SiteRepository {
     }
   }
 
+  Future<SiteInspection> updateInspection({
+    required String projectId,
+    required String inspectionId,
+    required String stageName,
+    String roomName = '',
+    String wallLabel = '',
+    required String title,
+    required String result,
+    String recordId = '',
+    String notes = '',
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/inspections/$inspectionId',
+        method: 'PATCH',
+        body: {
+          'stageName': stageName.trim(),
+          'roomName': roomName.trim(),
+          'wallLabel': wallLabel.trim(),
+          'title': title.trim(),
+          'result': result,
+          'recordId': recordId,
+          'notes': notes.trim(),
+        },
+      );
+      return SiteInspection.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
   Future<void> deleteInspection(String projectId, String inspectionId) async {
     try {
       await _holder.client.send<dynamic>(
@@ -313,6 +344,40 @@ class SiteRepository {
             'feedbackNote': feedbackNote.trim(),
           if (reinspectionNote.trim().isNotEmpty)
             'reinspectionNote': reinspectionNote.trim(),
+        },
+      );
+      return SiteIssue.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<SiteIssue> updateIssueDetails({
+    required String projectId,
+    required String issueId,
+    required String title,
+    String description = '',
+    String stageName = '',
+    String roomName = '',
+    String wallLabel = '',
+    String assigneeId = '',
+    String dueDate = '',
+    String beforeRecordId = '',
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/issues/$issueId',
+        method: 'PATCH',
+        body: {
+          'action': 'edit',
+          'title': title.trim(),
+          'description': description.trim(),
+          'stageName': stageName.trim(),
+          'roomName': roomName.trim(),
+          'wallLabel': wallLabel.trim(),
+          'assigneeId': assigneeId,
+          'dueDate': dueDate.trim(),
+          'beforeRecordId': beforeRecordId,
         },
       );
       return SiteIssue.fromJson(_asMap(raw));

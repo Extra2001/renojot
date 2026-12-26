@@ -4,6 +4,16 @@
 
 - **当前版本**：客户端 `v1.3.0`、服务端 `0.8.0-m8`，已部署到 iLab；默认项目配额保持不变。
 
+## 验收与整改详情、编辑与删除（2026-12-26）
+
+- **修复空白留证框**：服务端 `loadSafeRecordSummary` 改为返回 `any`，未关联现场记录时序列化为 `null` 而非 `{}`，修复验收/整改列表与详情出现「验收留证 · ·」「整改前证据 · ·」空框的问题。客户端 `EvidenceRecordSummary.hasVisibleContent` 仅在有正文或附件时展示；共享组件 [site_evidence_preview.dart](client/lib/features/site/site_evidence_preview.dart) 统一使用「现场记录 / 整改前记录 / 整改后记录」标题，避免悬空分隔符，并可点击打开关联记录详情。
+- **验收/整改列表重做**：[site_page.dart](client/lib/features/site/site_page.dart) 的验收与整改改为紧凑可点击卡片（标题、状态、元信息与说明摘要），移除列表内删除、转整改、提交反馈、复验等行内按钮及关联证据预览；整卡进入详情。阶段详情页中的验收与整改行同步支持点击进入详情。
+- **详情页与编辑删除**：新增 [inspection_detail_page.dart](client/lib/features/site/inspection_detail_page.dart) 与 [issue_detail_page.dart](client/lib/features/site/issue_detail_page.dart)，展示完整字段、关联现场记录与操作，AppBar 提供编辑/删除入口；整改详情保留提交整改反馈、复验通过、退回重改、带遗留项交付与处理轨迹。 [site_form_pages.dart](client/lib/features/site/site_form_pages.dart) 的验收/整改表单支持新增与编辑共用，验收可改验收项、阶段、结论、位置、关联记录、说明，整改可改标题、描述、阶段、位置、负责人、期限、整改前记录并补充了阶段选择。
+- **服务端接口**：[routes.go](server/internal/site/routes.go) 新增 `PATCH /projects/{id}/inspections/{inspectionId}`，整改编辑通过 `PATCH /projects/{id}/issues/{issueId}` 的 `action=edit` 支持；两者均仅家庭成员可编辑，校验项目边界、必填项、关联记录与可见范围，验收保留原记录人/时间/复验标记，整改保留状态与关联验收并追加「编辑整改」处理轨迹。
+- **测试与验证**：新增 [site_edit_test.go](server/site_edit_test.go) 覆盖验收/整改编辑的允许与拒绝矩阵、跨项目隔离、字段更新、可选字段清空、私密记录校验、历史追加与空证据返回 `null`；[widget_test.dart](client/test/widget_test.dart) 新增 3 项测试覆盖紧凑列表、详情入口与操作、验收/整改编辑保存和删除返回。`dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（33 项全通过）、`flutter build web --release`、`gofmt -l .`（无输出）、`go test ./...`；本地 API 重启后 `/inspections` 与 `/issues` 空关联记录返回 `null`，内置浏览器 360px 已确认验收列表不再显示空留证框且详情页字段正常。
+- **阶段详情页重设计（2026-12-26）**：[stage_detail_page.dart](client/lib/features/site/stage_detail_page.dart) 移除顶部换行的 3 个大胶囊按钮，改为 AppBar 右上角 `+` 添加菜单（新增待办 / 新增验收 / 新增整改）与各分区标题右侧紧凑 `+` 图标；多类信息时顶部展示一行极简汇总（如 `验收 1 · 待整改 1`），整改行补充房间/负责人/期限副标、语义色区分通过/待整改；点击验收与整改行分别进入 [inspection_detail_page.dart](client/lib/features/site/inspection_detail_page.dart) 与 [issue_detail_page.dart](client/lib/features/site/issue_detail_page.dart)。验证通过：`dart format`、`flutter analyze lib/features/site/`（0 问题）、`flutter test`（33/33）、`flutter build web --release`、`gofmt -l .`、`go test ./...`。
+- 风险：验收与整改删除仍不可恢复；编辑无并发版本号；旧版客户端对 `{}` 证据仍有防御，但需升级服务端后才会真正消除空框内容。
+
 ## v1.3.0 发布（2026-12-26）
 
 - GitHub Release `v1.3.0` 已发布：https://github.com/Extra2001/renojot/releases/tag/v1.3.0 ，包含 `RenoJot-v1.3.0-android.apk`（通用 APK，`versionName=1.3.0`、`versionCode=4`，正式签名证书 `CN=RenoJot Android Release`，ABI `arm64-v8a / armeabi-v7a / x86_64`，SHA-256 `16697745df610cfd50925772aa62d6221945d969b3d2a4463170fca188f8e497`，接口指向 `https://renojot.lab.buaaer.top`）、`RenoJot-v1.3.0-web.zip`（正式 Web 构建，接口指向生产地址，SHA-256 `5ace278e55a9349052bd7f9dd340922aab8652602ca4cadf80df6101885db08e`）和 `SHA256SUMS.txt`。

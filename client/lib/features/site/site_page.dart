@@ -5,9 +5,11 @@ import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/core/widgets/app_sheet.dart';
 import 'package:renojot/data/models/m3_models.dart';
-import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
+import 'package:renojot/features/site/inspection_detail_page.dart';
+import 'package:renojot/features/site/issue_detail_page.dart';
+import 'package:renojot/features/site/site_common.dart';
 import 'package:renojot/features/site/site_controller.dart';
 import 'package:renojot/features/site/site_form_pages.dart';
 import 'package:renojot/features/site/stage_detail_page.dart';
@@ -98,8 +100,6 @@ class _SitePageState extends ConsumerState<SitePage>
     final activeProject = ref.watch(projectControllerProvider).activeProject;
     final site = ref.watch(siteControllerProvider);
     final isFamily = activeProject?.isFamilyMember ?? false;
-    final isCollaborator = activeProject?.isCollaborator ?? false;
-    final currentUserId = ref.watch(authControllerProvider).user?.id ?? '';
     final isNarrow = MediaQuery.sizeOf(context).width < 600;
 
     final tabIndex = _tabController.index;
@@ -181,12 +181,7 @@ class _SitePageState extends ConsumerState<SitePage>
                 else if (tabIndex == 1)
                   _InspectionsTab(site: site, isFamily: isFamily)
                 else
-                  _IssuesTab(
-                    site: site,
-                    isFamily: isFamily,
-                    isCollaborator: isCollaborator,
-                    currentUserId: currentUserId,
-                  ),
+                  _IssuesTab(site: site, isFamily: isFamily),
               ],
             ),
           ),
@@ -203,36 +198,13 @@ Future<void> _confirmAndDelete(
   required Future<void> Function() onDelete,
   required String doneMessage,
 }) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: Text(content),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('确认删除'),
-        ),
-      ],
-    ),
+  await confirmAndDeleteSiteItem(
+    context,
+    title: title,
+    content: content,
+    onDelete: onDelete,
+    doneMessage: doneMessage,
   );
-  if (ok != true || !context.mounted) return;
-  try {
-    await onDelete();
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(doneMessage)));
-    }
-  } on AppError catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
 }
 
 class _StagesAndTasksTab extends ConsumerWidget {
@@ -720,7 +692,7 @@ class _InspectionsTab extends ConsumerWidget {
               IconButton.filledTonal(
                 tooltip: '新增验收',
                 onPressed: () =>
-                    openAddInspectionPage(context, stages: site.stages),
+                    openInspectionFormPage(context, stages: site.stages),
                 icon: const Icon(Icons.add),
               ),
           ],
@@ -728,6 +700,7 @@ class _InspectionsTab extends ConsumerWidget {
         const SizedBox(height: 10),
         if (site.inspections.isEmpty)
           Card.outlined(
+            margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
@@ -741,80 +714,62 @@ class _InspectionsTab extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Card.outlined(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(ins.title, style: tt.titleSmall),
-                          Chip(
-                            label: Text(inspectionResultLabel(ins.result)),
-                            backgroundColor: ins.result == 'fail'
-                                ? cs.errorContainer
-                                : (ins.result == 'pass'
-                                      ? cs.primaryContainer
-                                      : null),
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => openInspectionDetailPage(context, ins),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                ins.title,
+                                style: tt.titleSmall,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Chip(
+                              label: Text(inspectionResultLabel(ins.result)),
+                              backgroundColor: ins.result == 'fail'
+                                  ? cs.errorContainer
+                                  : (ins.result == 'pass'
+                                        ? cs.primaryContainer
+                                        : null),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          [
+                            if (ins.isReinspection) '复验记录',
+                            if (ins.stageName.isNotEmpty) ins.stageName,
+                            if (ins.roomName.isNotEmpty) ins.roomName,
+                            if (ins.wallLabel.isNotEmpty) ins.wallLabel,
+                            if (ins.authorName.isNotEmpty) ins.authorName,
+                            formatLocalDateTime(ins.created),
+                          ].join(' · '),
+                          style: tt.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
                           ),
-                          if (ins.isReinspection) const Chip(label: Text('复验')),
-                          if (isFamily && ins.result == 'fail')
-                            IconButton(
-                              tooltip: '转整改事项',
-                              onPressed: () => openAddIssuePage(
-                                context,
-                                stages: site.stages,
-                                fromInspection: ins,
-                              ),
-                              icon: Icon(
-                                Icons.report_problem_outlined,
-                                color: cs.error,
-                              ),
-                            ),
-                          if (isFamily)
-                            IconButton(
-                              tooltip: '删除验收',
-                              onPressed: () => _confirmAndDelete(
-                                context,
-                                title: '删除这条验收记录？',
-                                content: '将删除「${ins.title}」，不可恢复。',
-                                onDelete: () => ref
-                                    .read(siteControllerProvider.notifier)
-                                    .deleteInspection(ins.id),
-                                doneMessage: '已删除验收记录',
-                              ),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
+                        ),
+                        if (ins.notes.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            ins.notes.trim(),
+                            style: tt.bodyMedium,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        [
-                          if (ins.stageName.isNotEmpty) ins.stageName,
-                          if (ins.roomName.isNotEmpty) ins.roomName,
-                          if (ins.wallLabel.isNotEmpty) ins.wallLabel,
-                          ins.authorName,
-                          formatLocalDateTime(ins.created),
-                        ].join(' · '),
-                        style: tt.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      if (ins.notes.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(ins.notes, style: tt.bodyMedium),
                       ],
-                      if (ins.evidence != null) ...[
-                        const SizedBox(height: 10),
-                        _EvidencePreview(
-                          label: '验收留证',
-                          evidence: ins.evidence!,
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -825,17 +780,10 @@ class _InspectionsTab extends ConsumerWidget {
 }
 
 class _IssuesTab extends ConsumerWidget {
-  const _IssuesTab({
-    required this.site,
-    required this.isFamily,
-    required this.isCollaborator,
-    required this.currentUserId,
-  });
+  const _IssuesTab({required this.site, required this.isFamily});
 
   final SiteState site;
   final bool isFamily;
-  final bool isCollaborator;
-  final String currentUserId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -856,7 +804,8 @@ class _IssuesTab extends ConsumerWidget {
             if (isFamily)
               IconButton.filledTonal(
                 tooltip: '新增整改',
-                onPressed: () => openAddIssuePage(context, stages: site.stages),
+                onPressed: () =>
+                    openIssueFormPage(context, stages: site.stages),
                 icon: const Icon(Icons.add),
               ),
           ],
@@ -864,6 +813,7 @@ class _IssuesTab extends ConsumerWidget {
         const SizedBox(height: 10),
         if (site.issues.isEmpty)
           Card.outlined(
+            margin: EdgeInsets.zero,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
@@ -875,254 +825,67 @@ class _IssuesTab extends ConsumerWidget {
         else
           for (final issue in site.issues)
             Padding(
-              padding: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.only(bottom: 10),
               child: Card.outlined(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(issue.title, style: tt.titleSmall),
-                          Chip(
-                            label: Text(issueStatusLabel(issue.status)),
-                            backgroundColor: issue.isUnresolved
-                                ? cs.errorContainer
-                                : cs.primaryContainer,
-                          ),
-                          if (isFamily)
-                            IconButton(
-                              tooltip: '删除整改事项',
-                              onPressed: () => _confirmAndDelete(
-                                context,
-                                title: '删除这条整改事项？',
-                                content: '将删除「${issue.title}」，不可恢复。',
-                                onDelete: () => ref
-                                    .read(siteControllerProvider.notifier)
-                                    .deleteIssue(issue.id),
-                                doneMessage: '已删除整改事项',
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => openIssueDetailPage(context, issue),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                issue.title,
+                                style: tt.titleSmall,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              icon: const Icon(Icons.delete_outline),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        [
-                          if (issue.stageName.isNotEmpty) issue.stageName,
-                          if (issue.roomName.isNotEmpty) issue.roomName,
-                          if (issue.wallLabel.isNotEmpty) issue.wallLabel,
-                          if (issue.assigneeName.isNotEmpty)
-                            '负责人：${issue.assigneeName}',
-                          if (issue.dueDate.isNotEmpty) '期限：${issue.dueDate}',
-                        ].join(' · '),
-                        style: tt.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
+                            const SizedBox(width: 8),
+                            Chip(
+                              label: Text(issueStatusLabel(issue.status)),
+                              backgroundColor: issue.isUnresolved
+                                  ? cs.errorContainer
+                                  : cs.primaryContainer,
+                            ),
+                          ],
                         ),
-                      ),
-                      if (issue.description.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(issue.description, style: tt.bodyMedium),
-                      ],
-                      if (issue.beforeEvidence != null) ...[
-                        const SizedBox(height: 10),
-                        _EvidencePreview(
-                          label: '整改前证据',
-                          evidence: issue.beforeEvidence!,
-                        ),
-                      ],
-                      if (issue.afterEvidence != null) ...[
-                        const SizedBox(height: 10),
-                        _EvidencePreview(
-                          label: '整改后证据',
-                          evidence: issue.afterEvidence!,
-                        ),
-                      ],
-                      if (issue.feedbackNote.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text('整改反馈：${issue.feedbackNote}', style: tt.bodySmall),
-                      ],
-                      if (issue.reinspectionNote.isNotEmpty) ...[
                         const SizedBox(height: 4),
                         Text(
-                          '复验说明：${issue.reinspectionNote}',
-                          style: tt.bodySmall?.copyWith(color: cs.primary),
-                        ),
-                      ],
-                      if (issue.history.isNotEmpty) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          '处理轨迹',
-                          style: tt.labelMedium?.copyWith(
+                          [
+                            if (issue.stageName.isNotEmpty) issue.stageName,
+                            if (issue.roomName.isNotEmpty) issue.roomName,
+                            if (issue.wallLabel.isNotEmpty) issue.wallLabel,
+                            if (issue.assigneeName.isNotEmpty)
+                              '负责人 ${issue.assigneeName}',
+                            if (issue.dueDate.isNotEmpty) '期限 ${issue.dueDate}',
+                          ].join(' · '),
+                          style: tt.bodySmall?.copyWith(
                             color: cs.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        for (final h in issue.history)
+                        if (issue.description.trim().isNotEmpty) ...[
+                          const SizedBox(height: 6),
                           Text(
-                            '· ${h.actorName}（${_historyActionLabel(h.action)}）${h.note.isNotEmpty ? '：${h.note}' : ''}',
-                            style: tt.bodySmall?.copyWith(
-                              color: cs.onSurfaceVariant,
-                            ),
+                            issue.description.trim(),
+                            style: tt.bodyMedium,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                        ],
                       ],
-                      if (isFamily ||
-                          (isCollaborator &&
-                              issue.assigneeId == currentUserId &&
-                              issue.isUnresolved)) ...[
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 0,
-                          runSpacing: 0,
-                          children: [
-                            IconButton(
-                              tooltip: '提交整改反馈',
-                              onPressed: () => showAppSheet<void>(
-                                context: context,
-                                builder: (_) => _SubmitFixDialog(issue: issue),
-                              ),
-                              icon: const Icon(Icons.upload_outlined),
-                            ),
-                            if (isFamily && issue.isUnresolved) ...[
-                              IconButton.filledTonal(
-                                tooltip: '复验通过',
-                                onPressed: () => showAppSheet<void>(
-                                  context: context,
-                                  builder: (_) => _ReinspectDialog(
-                                    issue: issue,
-                                    action: 'verify_pass',
-                                    title: '复验通过',
-                                  ),
-                                ),
-                                icon: const Icon(Icons.check_circle_outline),
-                              ),
-                              IconButton(
-                                tooltip: '退回重改',
-                                onPressed: () => showAppSheet<void>(
-                                  context: context,
-                                  builder: (_) => _ReinspectDialog(
-                                    issue: issue,
-                                    action: 'verify_fail',
-                                    title: '退回重改',
-                                  ),
-                                ),
-                                icon: const Icon(Icons.replay),
-                              ),
-                              IconButton(
-                                tooltip: '带遗留项交付',
-                                onPressed: () => showAppSheet<void>(
-                                  context: context,
-                                  builder: (_) => _ReinspectDialog(
-                                    issue: issue,
-                                    action: 'accept_with_defect',
-                                    title: '带遗留项交付',
-                                  ),
-                                ),
-                                icon: const Icon(Icons.done_all),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
       ],
-    );
-  }
-}
-
-String _historyActionLabel(String action) {
-  switch (action) {
-    case 'created':
-      return '发起整改';
-    case 'submit_fix':
-      return '提交整改';
-    case 'verify_pass':
-      return '复验通过';
-    case 'verify_fail':
-    case 'reopen':
-      return '退回重改';
-    case 'accept_with_defect':
-      return '带遗留项交付';
-    default:
-      return action;
-  }
-}
-
-class _EvidencePreview extends ConsumerWidget {
-  const _EvidencePreview({required this.label, required this.evidence});
-
-  final String label;
-  final EvidenceRecordSummary evidence;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
-    final recCtrl = ref.read(recordControllerProvider.notifier);
-    ref.watch(recordControllerProvider.select((s) => s.fileToken));
-    final images = evidence.attachments
-        .where((a) => a.isImage)
-        .take(4)
-        .toList();
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '$label · ${evidence.authorName} · ${formatLocalDateTime(evidence.created)}',
-            style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
-          ),
-          if (evidence.content.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(evidence.content, style: tt.bodySmall),
-          ],
-          if (images.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final att in images)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      width: 64,
-                      height: 64,
-                      color: cs.surfaceContainerHighest,
-                      child: () {
-                        final url = recCtrl.buildFileUrl(att, thumb: '320x320');
-                        if (url == null) {
-                          return const Icon(Icons.image_outlined);
-                        }
-                        return Image.network(
-                          url,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) =>
-                              const Icon(Icons.broken_image_outlined),
-                        );
-                      }(),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
@@ -1254,181 +1017,6 @@ class _EditStageDialogState extends ConsumerState<_EditStageDialog> {
         controller: _nameCtrl,
         autofocus: true,
         decoration: InputDecoration(labelText: '阶段名称', errorText: _err),
-      ),
-    );
-  }
-}
-
-class _SubmitFixDialog extends ConsumerStatefulWidget {
-  const _SubmitFixDialog({required this.issue});
-  final SiteIssue issue;
-
-  @override
-  ConsumerState<_SubmitFixDialog> createState() => _SubmitFixDialogState();
-}
-
-class _SubmitFixDialogState extends ConsumerState<_SubmitFixDialog> {
-  final _noteCtrl = TextEditingController();
-  String _afterRecordId = '';
-  bool _saving = false;
-  String? _err;
-
-  @override
-  void initState() {
-    super.initState();
-    _afterRecordId = widget.issue.afterRecordId;
-  }
-
-  @override
-  void dispose() {
-    _noteCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    setState(() {
-      _saving = true;
-      _err = null;
-    });
-    try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .updateIssue(
-            issueId: widget.issue.id,
-            action: 'submit_fix',
-            afterRecordId: _afterRecordId,
-            feedbackNote: _noteCtrl.text.trim(),
-          );
-      if (mounted) Navigator.of(context).pop();
-    } on AppError catch (e) {
-      if (mounted) setState(() => _err = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final records = ref.read(recordControllerProvider).records;
-    return AppSheetBody(
-      title: '提交整改反馈',
-      subtitle: '整改后照片单独保存，不会覆盖整改前照片。',
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: const Text('提交待复验'),
-        ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (records.isNotEmpty)
-            DropdownButtonFormField<String>(
-              initialValue: records.any((r) => r.id == _afterRecordId)
-                  ? _afterRecordId
-                  : '',
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '选择整改后照片记录',
-                border: OutlineInputBorder(),
-              ),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('暂不关联记录')),
-                for (final r in records.take(20))
-                  DropdownMenuItem(
-                    value: r.id,
-                    child: Text(
-                      r.content.isNotEmpty
-                          ? r.content
-                          : '现场照片（${r.attachments.length} 张）',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              onChanged: (v) => setState(() => _afterRecordId = v ?? ''),
-            ),
-          if (records.isNotEmpty) const SizedBox(height: 12),
-          TextField(
-            controller: _noteCtrl,
-            maxLines: 3,
-            decoration: InputDecoration(labelText: '整改说明', errorText: _err),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ReinspectDialog extends ConsumerStatefulWidget {
-  const _ReinspectDialog({
-    required this.issue,
-    required this.action,
-    required this.title,
-  });
-
-  final SiteIssue issue;
-  final String action;
-  final String title;
-
-  @override
-  ConsumerState<_ReinspectDialog> createState() => _ReinspectDialogState();
-}
-
-class _ReinspectDialogState extends ConsumerState<_ReinspectDialog> {
-  final _noteCtrl = TextEditingController();
-  bool _saving = false;
-  String? _err;
-
-  @override
-  void dispose() {
-    _noteCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    setState(() {
-      _saving = true;
-      _err = null;
-    });
-    try {
-      await ref
-          .read(siteControllerProvider.notifier)
-          .updateIssue(
-            issueId: widget.issue.id,
-            action: widget.action,
-            reinspectionNote: _noteCtrl.text.trim(),
-          );
-      if (mounted) Navigator.of(context).pop();
-    } on AppError catch (e) {
-      if (mounted) setState(() => _err = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AppSheetBody(
-      title: widget.title,
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: const Text('确认'),
-        ),
-      ],
-      child: TextField(
-        controller: _noteCtrl,
-        maxLines: 3,
-        autofocus: true,
-        decoration: InputDecoration(labelText: '复验备注', errorText: _err),
       ),
     );
   }

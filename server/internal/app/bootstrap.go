@@ -42,7 +42,7 @@ func Register(app core.App) {
 					return fmt.Errorf("缺少有效的 Web 构建产物 %s", name)
 				}
 			}
-			se.Router.GET("/{path...}", apis.Static(web, false))
+			se.Router.GET("/{path...}", webStaticHandler(web)).Bind(apis.SkipSuccessActivityLog())
 		}
 		return se.Next()
 	})

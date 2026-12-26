@@ -92,6 +92,19 @@ flutter build apk --release --dart-define=API_BASE_URL=https://your-server.examp
 
 本机草稿和待发记录按账号、项目隔离。原生端在应用私有目录保存附件原件并用 SQLite 管理引用，Web 使用 IndexedDB。首次读取时迁移旧版本仍保存的内容。主动退出登录会清除全部本机草稿和待发记录，请先完成重发。浏览器清除站点数据或卸载应用也会清除本机副本。
 
+### 4. Agent 工作区（Qoder）
+
+仓库内置项目级 Skill [.qoder/skills/renojot-cli/SKILL.md](.qoder/skills/renojot-cli/SKILL.md) 与 [AGENTS.md](AGENTS.md) 操作约定。将本仓库作为工作区打开后，Agent 可通过已安装的 `renojot` CLI 直接查询、创建和编辑你的装修项目数据，自动检查登录与默认项目，遇到删除/冲正/审批等高风险操作会停下来请你在终端确认。
+
+本机安装与一次性登录（密码输入不会进入聊天、命令历史或仓库）：
+
+```bash
+cd cli && go build -o renojot . && install -m 755 renojot ~/.local/bin/renojot
+renojot --server https://renojot.lab.buaaer.top auth login <你的邮箱>
+```
+
+登录后可在工作区直接对 Agent 说“查看我的项目记录”“记一笔今天的流水”等；Agent 会读取项目级技能并在只有一个项目时自动 `context use`。令牌只保存在仓库外的本地 CLI 配置（`0600`），完整命令与安全规则见 [skills/renojot-cli/SKILL.md](skills/renojot-cli/SKILL.md)。
+
 ## 静态检查与自动化测试
 
 ```bash

@@ -4,6 +4,12 @@
 
 - **当前版本**：客户端 `v1.4.0`（生产已部署）、服务端 `0.9.0-m9`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
 
+## Agent 工作区配置（2026-12-26）
+
+- **项目级 Skill 与工作区规则**：新增 [.qoder/skills/renojot-cli/SKILL.md](.qoder/skills/renojot-cli/SKILL.md)，并更新 [AGENTS.md](AGENTS.md) 与 [README.md](README.md) 说明“通过 CLI 操作用户真实项目”与“修改仓库代码”的边界。Agent 打开本仓库工作区后会先读取通用 Skill，检查 `auth whoami` 与 `context show`；未登录时请用户在本地终端输入密码一次，只有一个项目或明确匹配时自动 `context use`，随后直接操作；删除/冲正/审批等仍需真实终端人工确认。
+- **本机安装与验证**：从 `cli/build/release/cli-v0.2.0/RenoJot-CLI-v0.2.0-darwin-arm64.tar.gz` 安装 `renojot` v0.2.0 到 `~/.local/bin/renojot`（已在 PATH）；`renojot health` 返回生产 `0.9.0-m9`，`renojot schema --compact` 正常输出 14 个命令组，未登录 `auth whoami` 返回 `not_logged_in` 且不发送请求。登录令牌与默认项目继续只保存在仓库外 `0600` 配置，未写入仓库。
+- **未完成/风险**：尚未登录生产账号，因此未设置默认项目，也未在真实项目数据上执行任何写操作；需用户在本机终端一次性执行 `renojot --server https://renojot.lab.buaaer.top auth login <邮箱>`，之后 Agent 可自动列出并选中项目。TTY 人工确认与 CLI 本地权限边界仍按 CLI v0.2.0 约束执行。
+
 ## v1.4.0 发布（2026-12-26）
 
 - **更新内容**：验收与整改列表改为紧凑可点击卡片，新增 [inspection_detail_page.dart](client/lib/features/site/inspection_detail_page.dart) 与 [issue_detail_page.dart](client/lib/features/site/issue_detail_page.dart) 展示完整字段、关联现场记录并支持编辑/删除；施工阶段详情页重构添加菜单与汇总，修复未关联记录时的空白留证框；服务端 [site/routes.go](server/internal/site/routes.go) 新增验收/整改编辑接口，[items/routes.go](server/internal/items/routes.go) 增加物品 `clientOpId` 幂等键与候选调研字段，对应迁移 [1766300008_m9_candidate_info_idempotency.go](server/migrations/1766300008_m9_candidate_info_idempotency.go) 已随服务端上线执行。

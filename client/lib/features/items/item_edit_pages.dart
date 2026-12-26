@@ -15,7 +15,7 @@ Future<void> openItemStatusPricePage(
   BuildContext context,
   ProcurementItem item,
 ) {
-  return Navigator.of(context).push<void>(
+  return Navigator.of(context, rootNavigator: true).push<void>(
     MaterialPageRoute(builder: (_) => ItemStatusPricePage(item: item)),
   );
 }
@@ -152,20 +152,13 @@ class _ItemStatusPricePageState extends ConsumerState<ItemStatusPricePage> {
         children: [
           TextField(
             controller: _roomCtrl,
-            decoration: const InputDecoration(
-              labelText: '所属房间（选填）',
-              hintText: '例如：餐厅、主卧、卫生间',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: '房间'),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _source,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '来源',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: '来源'),
             items: const [
               DropdownMenuItem(value: 'self_buy', child: Text('自购')),
               DropdownMenuItem(value: 'package', child: Text('装修套餐')),
@@ -177,14 +170,11 @@ class _ItemStatusPricePageState extends ConsumerState<ItemStatusPricePage> {
               if (v != null) setState(() => _source = v);
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _progress,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '采购进度（不自动记账）',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: '采购进度'),
             items: const [
               DropdownMenuItem(value: 'researching', child: Text('待研究')),
               DropdownMenuItem(value: 'comparing', child: Text('选型中')),
@@ -198,14 +188,11 @@ class _ItemStatusPricePageState extends ConsumerState<ItemStatusPricePage> {
               if (v != null) setState(() => _progress = v);
             },
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _planStatus,
             isExpanded: true,
-            decoration: const InputDecoration(
-              labelText: '计划状态',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(labelText: '计划状态'),
             items: const [
               DropdownMenuItem(value: 'active', child: Text('进行中')),
               DropdownMenuItem(value: 'paused', child: Text('暂缓')),
@@ -216,47 +203,55 @@ class _ItemStatusPricePageState extends ConsumerState<ItemStatusPricePage> {
               if (v != null) setState(() => _planStatus = v);
             },
           ),
-          if (_planStatus == 'paused')
+          if (_planStatus == 'paused') ...[
+            const SizedBox(height: 8),
             CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
               value: _excludeFromPlan,
               onChanged: (v) => setState(() => _excludeFromPlan = v ?? false),
-              title: const Text('暂缓项移出当前预算预留'),
+              title: const Text('移出当前预算预留'),
             ),
-          const SizedBox(height: 12),
+          ],
+          const SizedBox(height: 16),
           TextField(
             controller: _budgetCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
-              labelText: '行预算（元，留空未知）',
-              hintText: '0 为免费',
+              labelText: '预算',
+              hintText: '留空未知，0 为免费',
               prefixText: '¥ ',
-              border: OutlineInputBorder(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           TextField(
             controller: _confirmedCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: const InputDecoration(
-              labelText: '确定成交总价（元，选填）',
+              labelText: '成交总价',
               prefixText: '¥ ',
-              border: OutlineInputBorder(),
             ),
           ),
+          const SizedBox(height: 8),
           CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
             value: _recordFullPayment,
             onChanged: (v) => setState(() => _recordFullPayment = v ?? false),
             title: const Text('全款已付清，同时记入账本'),
           ),
           const SizedBox(height: 8),
-          TextField(
-            controller: _reasonCtrl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: '选型理由（选填）',
-              border: OutlineInputBorder(),
+          OptionalFormSection(
+            title: '选型理由',
+            initiallyExpanded: _reasonCtrl.text.trim().isNotEmpty,
+            child: TextField(
+              controller: _reasonCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: '理由'),
             ),
           ),
         ],
@@ -270,7 +265,7 @@ Future<void> openCandidateModelPage(
   required ProcurementItem item,
   CandidateModel? editing,
 }) {
-  return Navigator.of(context).push<void>(
+  return Navigator.of(context, rootNavigator: true).push<void>(
     MaterialPageRoute(
       builder: (_) => CandidateModelPage(item: item, editing: editing),
     ),
@@ -424,8 +419,24 @@ class _CandidateModelPageState extends ConsumerState<CandidateModelPage> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.editing;
+    final hasNotes =
+        editing != null && (editing.pros.isNotEmpty || editing.cons.isNotEmpty);
+    final hasDims =
+        editing != null &&
+        (editing.dimensions.bodyWidthMm != null ||
+            editing.dimensions.bodyDepthMm != null ||
+            editing.dimensions.bodyHeightMm != null ||
+            editing.dimensions.minClearanceWidthMm != null ||
+            editing.dimensions.minClearanceDepthMm != null ||
+            editing.dimensions.minClearanceHeightMm != null ||
+            editing.dimensions.cabinetNetWidthMm != null ||
+            editing.dimensions.cabinetNetDepthMm != null ||
+            editing.dimensions.cabinetNetHeightMm != null ||
+            editing.installNotes.isNotEmpty);
+
     return AppFormPage(
-      title: widget.editing == null ? '添加候选型号' : '编辑候选型号与尺寸',
+      title: editing == null ? '添加候选型号' : '编辑候选型号',
       error: _error,
       submitLabel: '保存',
       submitting: _saving,
@@ -434,56 +445,52 @@ class _CandidateModelPageState extends ConsumerState<CandidateModelPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TextField(
-            controller: _brandCtrl,
-            decoration: const InputDecoration(
-              labelText: '品牌（选填）',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
             controller: _modelCtrl,
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '型号（必填）',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _prosCtrl,
-            decoration: const InputDecoration(
-              labelText: '优点（选填）',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _consCtrl,
-            decoration: const InputDecoration(
-              labelText: '缺点或顾虑（选填）',
-              border: OutlineInputBorder(),
-            ),
+            decoration: InputDecoration(label: requiredLabel(context, '型号')),
           ),
           const SizedBox(height: 16),
-          Text(
-            '尺寸核对（统一毫米 mm，未知留空）',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          const SizedBox(height: 8),
-          _MmTripleRow(label: '机身尺寸', w: _bwCtrl, d: _bdCtrl, h: _bhCtrl),
-          const SizedBox(height: 8),
-          _MmTripleRow(label: '最小预留', w: _mwCtrl, d: _mdCtrl, h: _mhCtrl),
-          const SizedBox(height: 8),
-          _MmTripleRow(label: '柜内净空', w: _cwCtrl, d: _cdCtrl, h: _chCtrl),
-          const SizedBox(height: 12),
           TextField(
-            controller: _installCtrl,
-            maxLines: 3,
-            decoration: const InputDecoration(
-              labelText: '安装要求（选填）',
-              hintText: '开门、散热、上下水、插座等',
-              border: OutlineInputBorder(),
+            controller: _brandCtrl,
+            decoration: const InputDecoration(labelText: '品牌'),
+          ),
+          const SizedBox(height: 12),
+          OptionalFormSection(
+            title: '优缺点',
+            initiallyExpanded: hasNotes,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: _prosCtrl,
+                  decoration: const InputDecoration(labelText: '优点'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _consCtrl,
+                  decoration: const InputDecoration(labelText: '顾虑'),
+                ),
+              ],
+            ),
+          ),
+          OptionalFormSection(
+            title: '尺寸 (mm) 与安装要求',
+            initiallyExpanded: hasDims,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _MmTripleRow(label: '机身', w: _bwCtrl, d: _bdCtrl, h: _bhCtrl),
+                const SizedBox(height: 12),
+                _MmTripleRow(label: '最小预留', w: _mwCtrl, d: _mdCtrl, h: _mhCtrl),
+                const SizedBox(height: 12),
+                _MmTripleRow(label: '柜内净空', w: _cwCtrl, d: _cdCtrl, h: _chCtrl),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _installCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: '安装要求'),
+                ),
+              ],
             ),
           ),
         ],
@@ -520,32 +527,32 @@ class _MmTripleRow extends StatelessWidget {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: '宽',
+                  suffixText: 'mm',
                   isDense: true,
-                  border: OutlineInputBorder(),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             Expanded(
               child: TextField(
                 controller: d,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: '深',
+                  suffixText: 'mm',
                   isDense: true,
-                  border: OutlineInputBorder(),
                 ),
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 8),
             Expanded(
               child: TextField(
                 controller: h,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: '高',
+                  suffixText: 'mm',
                   isDense: true,
-                  border: OutlineInputBorder(),
                 ),
               ),
             ),
@@ -640,37 +647,24 @@ Future<void> openItemBasicInfoSheet(
             TextField(
               controller: nameCtrl,
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '物品名称（必填）',
-                border: OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(label: requiredLabel(ctx, '物品名称')),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: categoryCtrl,
-              decoration: const InputDecoration(
-                labelText: '类别（选填）',
-                hintText: '例如：家电、家具、主材',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '类别'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: quantityCtrl,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '数量',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '数量'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: notesCtrl,
               maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: '备注（选填）',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '备注'),
             ),
             if (err != null) ...[
               const SizedBox(height: 8),
@@ -759,29 +753,20 @@ Future<void> openQuoteSheet(
                 decimal: true,
               ),
               autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '报价（元）',
+              decoration: InputDecoration(
+                label: requiredLabel(ctx, '报价'),
                 prefixText: '¥ ',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: channelCtrl,
-              decoration: const InputDecoration(
-                labelText: '渠道或门店',
-                hintText: '例如：建材市场门店、官方旗舰店',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '渠道或门店'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: noteCtrl,
-              decoration: const InputDecoration(
-                labelText: '备注（选填）',
-                hintText: '例如：含送货安装、活动截止日期',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '备注'),
             ),
             if (err != null) ...[
               const SizedBox(height: 8),
@@ -811,7 +796,7 @@ Future<void> openItemLinkRecordSheet(
   final records = ref.read(recordControllerProvider).records;
   if (records.isEmpty) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('还没有现场记录，请先在「记录」页添加。')));
+        .showSnackBar(const SnackBar(content: Text('还没有现场记录，请先在「首页」添加。')));
     return;
   }
   await showAppSheet<void>(
@@ -916,19 +901,12 @@ Future<void> openGenerateHandoffSheet(
           children: [
             TextField(
               controller: recipientCtrl,
-              decoration: const InputDecoration(
-                labelText: '接收人（选填）',
-                hintText: '例如：定制设计师、水电师傅',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '接收人'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: sourceCtrl,
-              decoration: const InputDecoration(
-                labelText: '参数来源',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '参数来源'),
             ),
             if (err != null) ...[
               const SizedBox(height: 8),

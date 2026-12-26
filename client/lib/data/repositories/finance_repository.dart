@@ -64,6 +64,7 @@ class FinanceRepository {
     String originalTransactionId = '',
     bool adjustItemConfirmedTotal = false,
     String note = '',
+    String occurredAt = '',
     required String clientOpId,
   }) async {
     try {
@@ -83,10 +84,66 @@ class FinanceRepository {
             'originalTransactionId': originalTransactionId,
           'adjustItemConfirmedTotal': adjustItemConfirmedTotal,
           'note': note.trim(),
+          if (occurredAt.isNotEmpty) 'occurredAt': occurredAt,
           'clientOpId': clientOpId,
         },
       );
       return LedgerTransaction.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<LedgerTransaction> updateTransaction({
+    required String projectId,
+    required String transactionId,
+    String itemId = '',
+    String contractId = '',
+    String category = '',
+    String txType = 'expense',
+    String paymentStage = 'full',
+    required int amountCents,
+    String status = 'settled',
+    String refundKind = '',
+    String originalTransactionId = '',
+    bool adjustItemConfirmedTotal = false,
+    required String occurredAt,
+    String note = '',
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/transactions/$transactionId',
+        method: 'PATCH',
+        body: {
+          'itemId': itemId,
+          'contractId': contractId,
+          'category': category.trim(),
+          'txType': txType,
+          'paymentStage': paymentStage,
+          'amountCents': amountCents,
+          'status': status,
+          'refundKind': refundKind,
+          'originalTransactionId': originalTransactionId,
+          'adjustItemConfirmedTotal': adjustItemConfirmedTotal,
+          'occurredAt': occurredAt,
+          'note': note.trim(),
+        },
+      );
+      return LedgerTransaction.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteTransaction({
+    required String projectId,
+    required String transactionId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/transactions/$transactionId',
+        method: 'DELETE',
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }
@@ -161,6 +218,49 @@ class FinanceRepository {
         },
       );
       return ProjectContract.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<ProjectContract> updateContract({
+    required String projectId,
+    required String contractId,
+    required String title,
+    String vendorName = '',
+    String category = '',
+    required int baseAmountCents,
+    int softFurnishingAllowanceCents = 0,
+    String notes = '',
+  }) async {
+    try {
+      final raw = await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId',
+        method: 'PATCH',
+        body: {
+          'title': title.trim(),
+          'vendorName': vendorName.trim(),
+          'category': category.trim(),
+          'baseAmountCents': baseAmountCents,
+          'softFurnishingAllowanceCents': softFurnishingAllowanceCents,
+          'notes': notes.trim(),
+        },
+      );
+      return ProjectContract.fromJson(_asMap(raw));
+    } catch (e) {
+      throw mapPocketBaseError(e);
+    }
+  }
+
+  Future<void> deleteContract({
+    required String projectId,
+    required String contractId,
+  }) async {
+    try {
+      await _holder.client.send<dynamic>(
+        '/api/renovation/v1/projects/$projectId/contracts/$contractId',
+        method: 'DELETE',
+      );
     } catch (e) {
       throw mapPocketBaseError(e);
     }

@@ -17,6 +17,18 @@ String formatLocalDateTime(String rawUtc) {
   return DateFormat('yyyy-MM-dd HH:mm').format(local);
 }
 
+/// 完整日期时间显示，适用于详情页与编辑表单，避免「今天」掩盖真实记账日期。
+String formatLocalDateTimeFull(String rawUtc) {
+  final parsed = _parseUtc(rawUtc);
+  if (parsed == null) return rawUtc;
+  return DateFormat('yyyy-MM-dd HH:mm').format(parsed.toLocal());
+}
+
+DateTime? parseLocalDateTime(String rawUtc) {
+  final parsed = _parseUtc(rawUtc);
+  return parsed?.toLocal();
+}
+
 DateTime? _parseUtc(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;

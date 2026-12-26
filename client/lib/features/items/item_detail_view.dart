@@ -5,6 +5,7 @@ import 'package:renojot/core/format/money_format.dart';
 import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/data/models/m2_models.dart';
 import 'package:renojot/features/finance/add_transaction_page.dart';
+import 'package:renojot/features/finance/transaction_detail_page.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/items/item_edit_pages.dart';
 
@@ -223,13 +224,11 @@ class ItemDetailView extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
     final meta = [
-      itemSourceLabel(item.source),
-      itemProgressLabel(item.progress),
-      itemPlanStatusLabel(item.planStatus),
-      if (item.excludeFromPlan) '不计入计划',
       if (item.roomName.isNotEmpty) item.roomName,
       if (item.category.isNotEmpty) item.category,
-      if (item.quantity != 1) '数量 × ${item.quantity}',
+      if (item.quantity != 1) '× ${item.quantity}',
+      if (item.source.isNotEmpty && item.source != 'self_buy')
+        itemSourceLabel(item.source),
     ];
 
     return ListView(
@@ -252,22 +251,71 @@ class ItemDetailView extends ConsumerWidget {
           const SizedBox(height: 2),
         ],
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text(
-                meta.join(' · '),
-                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        itemProgressLabel(item.progress),
+                        style: tt.labelLarge?.copyWith(color: cs.primary),
+                      ),
+                      if (item.planStatus != 'active')
+                        Text(
+                          itemPlanStatusLabel(item.planStatus),
+                          style: tt.labelMedium?.copyWith(
+                            color: item.planStatus == 'cancelled'
+                                ? cs.error
+                                : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      if (item.excludeFromPlan)
+                        Text(
+                          '不计入计划',
+                          style: tt.labelMedium?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (meta.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 4,
+                      children: [
+                        for (final label in meta)
+                          Text(
+                            label,
+                            style: tt.bodySmall?.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
             IconButton(
               tooltip: '基本信息',
               visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
               onPressed: () => openItemBasicInfoSheet(context, ref, item),
-              icon: const Icon(Icons.edit_note),
+              icon: const Icon(Icons.edit_note, size: 20),
             ),
             IconButton(
               tooltip: '关联现场记录',
               visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 36, height: 36),
               onPressed: () => openItemLinkRecordSheet(
                 context,
                 ref,
@@ -275,11 +323,11 @@ class ItemDetailView extends ConsumerWidget {
                 targetId: item.id,
                 refreshItemId: item.id,
               ),
-              icon: const Icon(Icons.link),
+              icon: const Icon(Icons.link, size: 20),
             ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
 
         Card.outlined(
           margin: EdgeInsets.zero,
@@ -379,16 +427,21 @@ class ItemDetailView extends ConsumerWidget {
               child: Row(
                 children: [
                   Text('候选型号', style: tt.titleMedium),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${item.candidates.length}',
-                    style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
-                  ),
+                  if (item.candidates.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '${item.candidates.length}',
+                      style: tt.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
             IconButton.filledTonal(
               tooltip: '添加型号',
+              visualDensity: VisualDensity.compact,
               onPressed: () => openCandidateModelPage(context, item: item),
               icon: const Icon(Icons.add),
             ),
@@ -396,7 +449,7 @@ class ItemDetailView extends ConsumerWidget {
         ),
         if (item.candidates.isEmpty)
           Text(
-            '暂无，点右上角 + 添加型号、报价和尺寸。',
+            '暂无型号，点 + 添加',
             style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           )
         else
@@ -452,16 +505,21 @@ class ItemDetailView extends ConsumerWidget {
               child: Row(
                 children: [
                   Text('安装交底卡', style: tt.titleMedium),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${item.handoffs.length}',
-                    style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
-                  ),
+                  if (item.handoffs.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '${item.handoffs.length}',
+                      style: tt.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
             IconButton.filledTonal(
               tooltip: '生成安装交底卡',
+              visualDensity: VisualDensity.compact,
               onPressed: () => openGenerateHandoffSheet(context, ref, item),
               icon: const Icon(Icons.assignment_outlined),
             ),
@@ -551,6 +609,7 @@ class ItemDetailView extends ConsumerWidget {
           for (final tx in item.transactions)
             ListTile(
               contentPadding: EdgeInsets.zero,
+              onTap: () => openTransactionDetailPage(context, tx),
               title: Text(
                 '${tx.isRefund ? '退款' : paymentStageLabel(tx.paymentStage)} · '
                 '${tx.isRefund ? '+' : '-'}${formatYuanFromCents(tx.amountCents)}',
@@ -570,6 +629,7 @@ class ItemDetailView extends ConsumerWidget {
                     ? tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant)
                     : null,
               ),
+              trailing: const Icon(Icons.chevron_right),
             ),
         ],
       ],

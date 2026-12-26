@@ -111,27 +111,35 @@ func handleReverseTransaction(e *core.RequestEvent) error {
 }
 
 func restorePriceDrop(app core.App, refund *core.Record) error {
+	_, err := restorePriceDropIfUnchanged(app, refund)
+	return err
+}
+
+func restorePriceDropIfUnchanged(app core.App, refund *core.Record) (bool, error) {
 	if refund.GetString("refundKind") != "price_drop" {
-		return nil
+		return false, nil
 	}
 	afterRaw := refund.GetString("itemPriceAfterCentsStr")
 	if afterRaw == "" {
-		return nil
+		return false, nil
 	}
 	itemID := refund.GetString("item")
 	if itemID == "" {
-		return nil
+		return false, nil
 	}
 	item, err := app.FindRecordById("items", itemID)
 	if err != nil || item.GetString("project") != refund.GetString("project") {
-		return nil
+		return false, nil
 	}
 	if item.GetString("confirmedTotalCentsStr") != afterRaw {
-		return nil
+		return false, nil
 	}
 	item.Set("confirmedTotalCentsStr", refund.GetString("itemPriceBeforeCentsStr"))
 	item.Set("revision", item.GetInt("revision")+1)
-	return app.Save(item)
+	if err := app.Save(item); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func handleVoidContract(e *core.RequestEvent) error {

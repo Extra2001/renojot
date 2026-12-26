@@ -11,8 +11,10 @@ import 'package:renojot/features/items/item_controller.dart';
 
 /// UTF-8 CSV 采购清单导入页面：先预览映射、行数、重复项与总预算，确认后再写入。
 Future<bool?> openCsvImportPage(BuildContext context) {
-  return Navigator.of(context)
-      .push<bool>(MaterialPageRoute(builder: (_) => const CsvImportPage()));
+  return Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push<bool>(MaterialPageRoute(builder: (_) => const CsvImportPage()));
 }
 
 class CsvImportPage extends ConsumerStatefulWidget {

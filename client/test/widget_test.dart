@@ -85,6 +85,122 @@ class _FakeFinanceController extends FinanceController {
   FinanceState build() => _initial;
 }
 
+class _MutableFinanceController extends FinanceController {
+  _MutableFinanceController(this._initial);
+  final FinanceState _initial;
+  final List<String> calls = <String>[];
+
+  @override
+  FinanceState build() => _initial;
+
+  @override
+  Future<LedgerTransaction> updateTransaction({
+    required String transactionId,
+    String itemId = '',
+    String contractId = '',
+    String category = '',
+    String txType = 'expense',
+    String paymentStage = 'full',
+    required int amountCents,
+    String status = 'settled',
+    String refundKind = '',
+    String originalTransactionId = '',
+    bool adjustItemConfirmedTotal = false,
+    required String occurredAt,
+    String note = '',
+  }) async {
+    calls.add('update:$transactionId');
+    final existing = state.transactions.firstWhere(
+      (t) => t.id == transactionId,
+    );
+    final updated = LedgerTransaction(
+      id: existing.id,
+      projectId: existing.projectId,
+      itemId: itemId,
+      contractId: contractId,
+      itemName: existing.itemName,
+      authorName: existing.authorName,
+      category: category,
+      txType: txType,
+      paymentStage: paymentStage,
+      amountCents: amountCents,
+      status: status,
+      refundKind: refundKind,
+      originalTransactionId: originalTransactionId,
+      occurredAt: occurredAt,
+      note: note,
+      reversedByName: existing.reversedByName,
+      reversedAt: existing.reversedAt,
+      reverseReason: existing.reverseReason,
+      keepItemPrice: existing.keepItemPrice,
+      itemPriceBeforeCents: existing.itemPriceBeforeCents,
+      itemPriceAfterCents: existing.itemPriceAfterCents,
+    );
+    state = state.copyWith(
+      transactions: [
+        for (final t in state.transactions)
+          if (t.id == transactionId) updated else t,
+      ],
+    );
+    return updated;
+  }
+
+  @override
+  Future<void> deleteTransaction(String transactionId) async {
+    calls.add('delete:$transactionId');
+    state = state.copyWith(
+      transactions: state.transactions
+          .where((t) => t.id != transactionId)
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  Future<void> updateContract({
+    required String contractId,
+    required String title,
+    String vendorName = '',
+    String category = '',
+    required int baseAmountCents,
+    int softFurnishingAllowanceCents = 0,
+    String notes = '',
+  }) async {
+    calls.add('update-contract:$contractId');
+    final existing = state.contracts.firstWhere((c) => c.id == contractId);
+    final updated = ProjectContract(
+      id: existing.id,
+      title: title,
+      vendorName: vendorName,
+      category: category,
+      baseAmountCents: baseAmountCents,
+      softFurnishingAllowanceCents: softFurnishingAllowanceCents,
+      status: existing.status,
+      notes: notes,
+      rowBudget: existing.rowBudget,
+      changes: existing.changes,
+      voidedByName: existing.voidedByName,
+      voidedAt: existing.voidedAt,
+      voidReason: existing.voidReason,
+    );
+    state = state.copyWith(
+      contracts: [
+        for (final c in state.contracts)
+          if (c.id == contractId) updated else c,
+      ],
+    );
+  }
+
+  @override
+  Future<void> deleteContract(String contractId) async {
+    calls.add('delete-contract:$contractId');
+    state = state.copyWith(
+      contracts: state.contracts
+          .where((c) => c.id != contractId)
+          .toList(growable: false),
+    );
+  }
+}
+
 class _FakeSiteController extends SiteController {
   _FakeSiteController(this._initial);
   final SiteState _initial;
@@ -107,6 +223,9 @@ void main() {
             () => _FakeProjectController(const ProjectState()),
           ),
           recordControllerProvider.overrideWith(() => controller),
+          siteControllerProvider.overrideWith(
+            () => _FakeSiteController(const SiteState()),
+          ),
         ],
         child: const MaterialApp(home: ComposeRecordPage()),
       ),
@@ -280,12 +399,13 @@ void main() {
     expect(find.byType(NavigationRail), findsNothing);
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('物品'), findsOneWidget);
-    expect(find.text('记录'), findsOneWidget);
+    expect(find.text('施工'), findsOneWidget);
     expect(find.text('账本'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     expect(find.textContaining('实时同步'), findsNothing);
     expect(find.textContaining('SSE'), findsNothing);
     expect(find.text('¥42,958.00'), findsOneWidget);
+    expect(find.text('随手拍'), findsOneWidget);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -300));
     await tester.pumpAndSettle();
@@ -303,10 +423,11 @@ void main() {
 
     await _pumpSignedInApp(tester, prefs, const Size(360, 800), 1.5);
 
-    for (final tab in ['物品', '记录', '账本', '我的']) {
+    for (final tab in ['物品', '施工', '账本', '我的']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      final err = tester.takeException();
+      expect(err, isNull, reason: 'tab=$tab');
       if (tab == '物品') {
         expect(find.text('加物品'), findsOneWidget);
         await tester.tap(find.text('洗烘一体机').first);
@@ -317,18 +438,36 @@ void main() {
         await tester.tap(find.byType(BackButton));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-      } else if (tab == '记录') {
-        expect(find.text('随手拍'), findsOneWidget);
+      } else if (tab == '施工') {
+        expect(find.text('阶段'), findsOneWidget);
+        expect(find.text('验收'), findsOneWidget);
+        expect(find.textContaining('整改'), findsOneWidget);
+        expect(find.byTooltip('新增阶段'), findsOneWidget);
+        expect(find.text('加载常用 8 阶段'), findsOneWidget);
       } else if (tab == '账本') {
         expect(find.byTooltip('新增合同'), findsOneWidget);
         expect(find.byTooltip('调整预算上限'), findsOneWidget);
         await tester.drag(find.byType(ListView).first, const Offset(0, -600));
         await tester.pumpAndSettle();
-        expect(find.byTooltip('作废合同'), findsOneWidget);
+        expect(find.byTooltip('合同操作'), findsNothing);
+        await tester.tap(find.text('变更单 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('合同详情'), findsOneWidget);
+        expect(find.byTooltip('编辑合同'), findsOneWidget);
+        expect(find.byTooltip('删除合同'), findsOneWidget);
+        expect(find.text('记合同付款'), findsOneWidget);
+        expect(find.text('发起变更单'), findsOneWidget);
+        expect(find.text('作废合同'), findsOneWidget);
+        await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+        await tester.pumpAndSettle();
+        expect(find.text('全屋水电升级大管径'), findsOneWidget);
         expect(find.byTooltip('作废变更单'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
         await tester.drag(find.byType(ListView).first, const Offset(0, -600));
         await tester.pumpAndSettle();
-        expect(find.byTooltip('冲正流水'), findsOneWidget);
+        expect(find.byTooltip('冲正流水'), findsNothing);
+        expect(find.byTooltip('标记已到账'), findsNothing);
         expect(tester.takeException(), isNull);
       }
     }
@@ -337,16 +476,6 @@ void main() {
     expect(find.byTooltip('重命名项目'), findsOneWidget);
     expect(find.byTooltip('邀请成员'), findsOneWidget);
     expect(find.text('重命名项目'), findsNothing);
-
-    await tester.tap(find.text('首页').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('施工与验收'));
-    await tester.pumpAndSettle();
-    expect(find.text('阶段'), findsOneWidget);
-    expect(find.text('验收'), findsOneWidget);
-    expect(find.textContaining('整改'), findsOneWidget);
-    expect(find.byTooltip('新增阶段'), findsOneWidget);
-    expect(find.text('加载常用 8 阶段'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -384,14 +513,177 @@ void main() {
     expect(find.text('已付净额'), findsOneWidget);
     expect(find.text('预计结余'), findsOneWidget);
     expect(find.text('整装施工合同'), findsOneWidget);
-    expect(find.text('全屋水电升级大管径'), findsOneWidget);
-    expect(find.byTooltip('记合同付款'), findsOneWidget);
-    expect(find.byTooltip('发起变更单'), findsOneWidget);
-    expect(find.byTooltip('作废合同'), findsOneWidget);
-    expect(find.byTooltip('作废变更单'), findsOneWidget);
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    expect(find.byTooltip('合同操作'), findsNothing);
+    await tester.ensureVisible(find.text('变更单 1'));
+    await tester.tap(find.text('变更单 1'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('冲正流水'), findsOneWidget);
+    expect(find.text('合同详情'), findsOneWidget);
+    expect(find.text('记合同付款'), findsOneWidget);
+    expect(find.text('发起变更单'), findsOneWidget);
+    expect(find.text('作废合同'), findsOneWidget);
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('全屋水电升级大管径'), findsOneWidget);
+    expect(find.byTooltip('作废变更单'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('冲正流水'), findsNothing);
+    expect(find.byTooltip('标记已到账'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('合同详情页展示完整合同信息与变更单入口', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(tester, prefs, const Size(360, 800), 1.3);
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整装施工合同'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('合同详情'), findsOneWidget);
+    expect(find.byTooltip('编辑合同'), findsOneWidget);
+    expect(find.byTooltip('删除合同'), findsOneWidget);
+    expect(find.text('示例装饰公司'), findsOneWidget);
+    expect(find.text('装修合同'), findsOneWidget);
+    expect(find.text('内含软装额度'), findsOneWidget);
+    expect(find.text('¥35,000.00'), findsOneWidget);
+    expect(find.text('¥163,000.00'), findsWidgets);
+    expect(find.text('记合同付款'), findsOneWidget);
+    expect(find.text('发起变更单'), findsOneWidget);
+    expect(find.text('作废合同'), findsOneWidget);
+    expect(find.text('暂无变更单'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(find.text('全屋水电升级大管径'), findsOneWidget);
+    expect(find.byTooltip('作废变更单'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('合同支持在详情页编辑字段并删除，删除前提示变更单一并移除', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    late _MutableFinanceController controller;
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(1280, 900),
+      1.0,
+      financeControllerFactory: (state) =>
+          controller = _MutableFinanceController(state),
+    );
+
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('整装施工合同'));
+    await tester.tap(find.text('整装施工合同'));
+    await tester.pumpAndSettle();
+    expect(find.text('合同详情'), findsOneWidget);
+    await tester.tap(find.byTooltip('编辑合同'));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextField, '整装施工合同'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '156000.00'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '示例装饰公司'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '装修合同'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextField, '整装施工合同'), '修改后的合同');
+    await tester.enterText(
+      find.widgetWithText(TextField, '156000.00'),
+      '160000',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('update-contract:ct1'));
+    expect(controller.state.contracts.single.title, '修改后的合同');
+    expect(controller.state.contracts.single.baseAmountCents, 16000000);
+    expect(find.text('合同详情'), findsOneWidget);
+    expect(find.text('修改后的合同'), findsOneWidget);
+    expect(find.text('已保存修改'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除合同'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这份合同？'), findsOneWidget);
+    expect(find.textContaining('其 1 张变更单会一并移除'), findsOneWidget);
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('delete-contract:ct1'));
+    expect(controller.state.contracts, isEmpty);
+    expect(find.text('合同详情'), findsNothing);
+    expect(find.text('暂无合同'), findsOneWidget);
+    expect(find.text('合同已删除'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('合同已有付款或退款记录时客户端阻止删除', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const linkedTx = LedgerTransaction(
+      id: 'tx-contract',
+      projectId: 'p1',
+      itemId: '',
+      contractId: 'ct1',
+      itemName: '',
+      authorName: '家人甲',
+      category: '装修合同',
+      txType: 'expense',
+      paymentStage: 'deposit',
+      amountCents: 5000000,
+      status: 'settled',
+      refundKind: '',
+      originalTransactionId: '',
+      occurredAt: '2026-12-21T10:00:00Z',
+      note: '合同定金',
+    );
+    late _MutableFinanceController controller;
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(1280, 900),
+      1.0,
+      transactions: const [linkedTx],
+      financeControllerFactory: (state) =>
+          controller = _MutableFinanceController(state),
+    );
+
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('整装施工合同'));
+    await tester.tap(find.text('整装施工合同'));
+    await tester.pumpAndSettle();
+    expect(find.text('合同详情'), findsOneWidget);
+    await tester.tap(find.byTooltip('删除合同'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('无法删除'), findsOneWidget);
+    expect(find.text('该合同已有付款或退款记录，请先删除相关流水。'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+
+    expect(
+      controller.calls.where((c) => c.startsWith('delete-contract')),
+      isEmpty,
+    );
+    expect(controller.state.contracts, hasLength(1));
+    expect(find.text('合同详情'), findsOneWidget);
+    expect(find.text('整装施工合同'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -410,15 +702,12 @@ void main() {
     );
 
     expect(find.text('首页'), findsOneWidget);
-    expect(find.text('记录'), findsOneWidget);
+    expect(find.text('施工'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     expect(find.text('物品'), findsNothing);
     expect(find.text('账本'), findsNothing);
     expect(find.text('可用余额'), findsNothing);
-    expect(find.byTooltip('记一笔'), findsNothing);
-    expect(find.byTooltip('加物品'), findsNothing);
     expect(find.text('随手拍'), findsOneWidget);
-    expect(find.byTooltip('施工与验收'), findsOneWidget);
     expect(find.text('邀请家人'), findsNothing);
     expect(find.text('加入其他项目'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -440,13 +729,8 @@ void main() {
 
     expect(find.text('物品'), findsNothing);
     expect(find.text('账本'), findsNothing);
+    expect(find.text('施工'), findsOneWidget);
     expect(find.text('随手拍'), findsNothing);
-    expect(find.byTooltip('记一笔'), findsNothing);
-    expect(find.byTooltip('加物品'), findsNothing);
-    expect(find.byTooltip('施工与验收'), findsOneWidget);
-
-    await tester.tap(find.text('记录'));
-    await tester.pumpAndSettle();
     expect(find.byType(FloatingActionButton), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -522,9 +806,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('邀请家人'), findsNothing);
-    expect(find.textContaining('暂未发出'), findsOneWidget);
-
-    await tester.tap(find.text('记录'));
+    await tester.drag(find.byType(ListView).first, const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(find.text('暂未发出 · 保存在本机'), findsOneWidget);
     expect(find.text('重新发送'), findsOneWidget);
@@ -561,14 +843,19 @@ void main() {
         ),
       ],
     );
-    await tester.tap(find.byTooltip('施工与验收'));
+    await tester.tap(find.text('施工'));
     await tester.pumpAndSettle();
 
     expect(find.text('原状与拆除'), findsOneWidget);
     expect(find.text('水电物业垃圾清运与拆改'), findsOneWidget);
     expect(find.byTooltip('切换阶段状态'), findsNWidgets(2));
-    expect(find.byTooltip('编辑阶段'), findsNWidgets(2));
-    expect(find.byTooltip('删除阶段'), findsNWidgets(2));
+    expect(find.byTooltip('阶段操作'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('阶段操作').first);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑阶段'), findsOneWidget);
+    expect(find.text('删除阶段'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -500));
@@ -576,6 +863,51 @@ void main() {
     expect(find.text('核对厨房台面高度'), findsOneWidget);
     expect(find.byTooltip('编辑待办'), findsWidgets);
     expect(find.byTooltip('删除待办'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('物品详情顶部按状态与位置分层展示且隐藏默认噪声', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.5,
+      items: [
+        _testItem(
+          id: 'a',
+          name: '洗烘一体机',
+          roomName: '卫生间',
+          category: '家电',
+          progress: 'researching',
+          planStatus: 'paused',
+          excludeFromPlan: true,
+          quantity: 2,
+          expectedCents: 500000,
+        ),
+      ],
+    );
+    await tester.tap(find.text('物品'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('洗烘一体机').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('待研究'), findsOneWidget);
+    expect(find.text('暂缓'), findsOneWidget);
+    expect(find.text('不计入计划'), findsOneWidget);
+    expect(find.text('卫生间'), findsOneWidget);
+    expect(find.text('家电'), findsOneWidget);
+    expect(find.text('× 2'), findsOneWidget);
+    expect(find.text('自购'), findsNothing);
+    expect(find.text('进行中'), findsNothing);
+    expect(find.text('0'), findsNothing);
+    expect(find.text('暂无型号，点 + 添加'), findsOneWidget);
+    expect(find.byTooltip('基本信息'), findsOneWidget);
+    expect(find.byTooltip('关联现场记录'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -730,17 +1062,234 @@ void main() {
 
     expect(find.text('2 笔'), findsOneWidget);
     expect(find.text('物业管家'), findsOneWidget);
-    expect(find.text('全款 · 水电物业垃圾清运'), findsOneWidget);
-    expect(find.byTooltip('冲正流水'), findsNWidgets(2));
+    expect(find.textContaining('全款 · 水电物业垃圾清运'), findsNothing);
+    expect(find.textContaining('Extra2001'), findsOneWidget);
+    expect(find.byTooltip('冲正流水'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.drag(find.byType(ListView).first, const Offset(0, -400));
     await tester.pumpAndSettle();
     expect(find.text('1 笔'), findsOneWidget);
-    expect(find.text('退款（待退） · 家电'), findsOneWidget);
-    expect(find.byTooltip('冲正退款'), findsOneWidget);
-    expect(find.byTooltip('标记已到账'), findsOneWidget);
+    expect(find.textContaining('待退 · 家人甲'), findsOneWidget);
+    expect(find.textContaining('待退 · 家电'), findsNothing);
+    expect(find.byTooltip('冲正退款'), findsNothing);
+    expect(find.byTooltip('标记已到账'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('合同付款详情不重复显示关联物品与关联合同', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      transactions: const [
+        LedgerTransaction(
+          id: 'tx1',
+          projectId: 'p1',
+          itemId: '',
+          contractId: 'ct1',
+          itemName: '整装施工合同',
+          authorName: '家人甲',
+          category: '装修合同',
+          txType: 'expense',
+          paymentStage: 'install',
+          amountCents: 4000000,
+          status: 'settled',
+          refundKind: '',
+          originalTransactionId: '',
+          occurredAt: '2026-12-26T11:10:00Z',
+          note: '首款',
+        ),
+      ],
+    );
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('-¥40,000.00'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(find.text('关联物品'), findsNothing);
+    expect(find.text('关联合同'), findsOneWidget);
+    expect(find.text('整装施工合同'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流水详情页展示完整信息并支持编辑和删除', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    late _MutableFinanceController controller;
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      transactions: const [
+        LedgerTransaction(
+          id: 'tx1',
+          projectId: 'p1',
+          itemId: 'it1',
+          itemName: '洗烘一体机',
+          authorName: '家人甲',
+          category: '家电',
+          txType: 'expense',
+          paymentStage: 'deposit',
+          amountCents: 50000,
+          status: 'settled',
+          refundKind: '',
+          originalTransactionId: '',
+          occurredAt: '2026-12-21T10:00:00Z',
+          note: '初始定金备注',
+        ),
+      ],
+      financeControllerFactory: (state) {
+        controller = _MutableFinanceController(state);
+        return controller;
+      },
+    );
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('-¥500.00'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(find.byTooltip('编辑流水'), findsOneWidget);
+    expect(find.byTooltip('删除流水'), findsOneWidget);
+    expect(find.text('洗烘一体机'), findsWidgets);
+    expect(find.text('已入账'), findsOneWidget);
+    expect(find.text('初始定金备注'), findsOneWidget);
+    expect(find.textContaining('2026-12-21'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('编辑流水'));
+    await tester.pumpAndSettle();
+    expect(find.text('编辑流水'), findsOneWidget);
+    expect(find.text('保存修改'), findsOneWidget);
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(3));
+    expect(tester.widget<TextField>(fields.at(0)).controller?.text, '500.00');
+    expect(tester.widget<TextField>(fields.at(1)).controller?.text, '家电');
+    expect(tester.widget<TextField>(fields.at(2)).controller?.text, '初始定金备注');
+    await tester.enterText(fields.at(2), '修改后的定金备注');
+    await tester.tap(find.text('保存修改'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('update:tx1'));
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(find.text('修改后的定金备注'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除流水'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这笔支出？'), findsOneWidget);
+    expect(find.textContaining('删除后不可恢复'), findsOneWidget);
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+
+    expect(controller.calls, contains('delete:tx1'));
+    expect(find.text('流水详情'), findsNothing);
+    expect(find.text('已删除流水'), findsOneWidget);
+    expect(find.text('-¥500.00'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('流水详情页展示退款信息并阻止删除有退款的支出', (tester) async {
+    final prefs = await SharedPreferences.getInstance();
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    late _MutableFinanceController controller;
+
+    await _pumpSignedInApp(
+      tester,
+      prefs,
+      const Size(360, 800),
+      1.3,
+      transactions: const [
+        LedgerTransaction(
+          id: 'tx1',
+          projectId: 'p1',
+          itemId: 'it1',
+          itemName: '洗烘一体机',
+          authorName: '家人甲',
+          category: '家电',
+          txType: 'expense',
+          paymentStage: 'deposit',
+          amountCents: 50000,
+          status: 'settled',
+          refundKind: '',
+          originalTransactionId: '',
+          occurredAt: '2026-12-21T10:00:00Z',
+          note: '定金',
+        ),
+        LedgerTransaction(
+          id: 'tx2',
+          projectId: 'p1',
+          itemId: 'it1',
+          itemName: '洗烘一体机',
+          authorName: '家人甲',
+          category: '家电',
+          txType: 'refund',
+          paymentStage: 'deposit',
+          amountCents: 10000,
+          status: 'pending_refund',
+          refundKind: 'price_drop',
+          originalTransactionId: 'tx1',
+          occurredAt: '2026-12-22T10:00:00Z',
+          note: '降价待退',
+        ),
+      ],
+      financeControllerFactory: (state) {
+        controller = _MutableFinanceController(state);
+        return controller;
+      },
+    );
+    await tester.tap(find.text('账本'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('-¥500.00'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('删除流水'));
+    await tester.pumpAndSettle();
+    expect(find.text('无法删除'), findsOneWidget);
+    expect(find.text('该支出已有退款记录，请先删除退款记录。'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(controller.calls, isEmpty);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('+¥100.00'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(find.text('待退'), findsOneWidget);
+    expect(find.text('降价退差'), findsOneWidget);
+    expect(find.text('洗烘一体机 · ¥500.00'), findsOneWidget);
+    expect(find.text('降价待退'), findsOneWidget);
+    expect(find.text('标记已到账'), findsOneWidget);
+    expect(find.text('冲正退款'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('删除流水'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除这笔退款？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('流水详情'), findsOneWidget);
+    expect(controller.calls, isEmpty);
   });
 }
 
@@ -750,18 +1299,23 @@ ProcurementItem _testItem({
   required String roomName,
   required String progress,
   required int expectedCents,
+  String category = '',
+  String source = 'self_buy',
+  String planStatus = 'active',
+  bool excludeFromPlan = false,
+  int quantity = 1,
 }) {
   return ProcurementItem(
     id: id,
     projectId: 'p1',
     name: name,
-    category: '',
+    category: category,
     roomName: roomName,
-    source: 'self_buy',
+    source: source,
     progress: progress,
-    planStatus: 'active',
-    excludeFromPlan: false,
-    quantity: 1,
+    planStatus: planStatus,
+    excludeFromPlan: excludeFromPlan,
+    quantity: quantity,
     budgetCents: expectedCents,
     confirmedTotalCents: null,
     selectedCandidateId: '',
@@ -789,6 +1343,7 @@ Future<void> _pumpSignedInApp(
   List<ProcurementItem>? items,
   List<LedgerTransaction>? transactions,
   List<SiteStage>? stages,
+  FinanceController Function(FinanceState state)? financeControllerFactory,
 }) async {
   const user = UserProfile(id: 'u1', email: 'jia@example.test', name: '家人甲');
   final project = ProjectSummary(
@@ -953,6 +1508,32 @@ Future<void> _pumpSignedInApp(
     ),
   ];
 
+  final financeState = FinanceState(
+    projectId: 'p1',
+    budget: budget,
+    contracts: const [sampleContract],
+    transactions:
+        transactions ??
+        const [
+          LedgerTransaction(
+            id: 'tx1',
+            projectId: 'p1',
+            itemId: 'it1',
+            itemName: '洗烘一体机',
+            authorName: '家人甲',
+            category: '家电',
+            txType: 'expense',
+            paymentStage: 'deposit',
+            amountCents: 50000,
+            status: 'settled',
+            refundKind: '',
+            originalTransactionId: '',
+            occurredAt: '2026-12-21T10:00:00Z',
+            note: '定金',
+          ),
+        ],
+  );
+
   final effectiveItems = items ?? const <ProcurementItem>[sampleItem];
 
   await tester.pumpWidget(
@@ -1008,33 +1589,9 @@ Future<void> _pumpSignedInApp(
           ),
         ),
         financeControllerProvider.overrideWith(
-          () => _FakeFinanceController(
-            FinanceState(
-              projectId: 'p1',
-              budget: budget,
-              contracts: const [sampleContract],
-              transactions:
-                  transactions ??
-                  const [
-                    LedgerTransaction(
-                      id: 'tx1',
-                      projectId: 'p1',
-                      itemId: 'it1',
-                      itemName: '洗烘一体机',
-                      authorName: '家人甲',
-                      category: '家电',
-                      txType: 'expense',
-                      paymentStage: 'deposit',
-                      amountCents: 50000,
-                      status: 'settled',
-                      refundKind: '',
-                      originalTransactionId: '',
-                      occurredAt: '2026-12-21T10:00:00Z',
-                      note: '定金',
-                    ),
-                  ],
-            ),
-          ),
+          () => financeControllerFactory != null
+              ? financeControllerFactory(financeState)
+              : _FakeFinanceController(financeState),
         ),
         siteControllerProvider.overrideWith(
           () => _FakeSiteController(

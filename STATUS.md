@@ -4,6 +4,74 @@
 
 - **M6 低资源部署** 已完成服务端隔离实测及客户端流式导出，服务端 `0.7.0-m7`。已部署到 iLab，默认项目配额保持不变。
 
+## 合同详情页与卡片精简（2026-12-26）
+
+- **新增合同详情页**：[contract_detail_page.dart](client/lib/features/finance/contract_detail_page.dart) 作为 [finance_page.dart](client/lib/features/finance/finance_page.dart) 的 part，点击账本合同卡片或变更单入口进入「合同详情」。页面顶部为合同摘要（名称、状态、计入总价、付款进度），下方展示签约方、分类、基础价、内含软装额度、已批准变更差额、已付、待付、作废信息与备注；有效合同提供「记合同付款」「发起变更单」「作废合同」操作，AppBar 提供「编辑合同」「删除合同」图标入口，删除后返回账本；完整变更单列表及审批/拒绝/撤回/作废操作迁移到详情页，页面监听财务状态实时刷新。
+- **合同卡片精简**：[contract_card.dart](client/lib/features/finance/contract_card.dart) 移除已作废合同的「由 XX 作废」及作废原因展示，卡片不再内嵌展开变更单，仅保留「变更单 N」入口行与右箭头；整卡可点击进入详情页，并移除卡片右上角三点操作菜单，所有操作统一收口到合同详情页。金额恢复贴齐卡片右侧；进度条包裹 `ExcludeSemantics`，避免读屏把合同卡片识别成进度条。
+- **测试与验证**：更新 [widget_test.dart](client/test/widget_test.dart) 窄屏/宽屏、编辑删除与付款拦截用例改为进入合同详情页操作，新增「合同详情页展示完整合同信息与变更单入口」覆盖摘要、字段、操作按钮、变更单与窄屏无溢出。`dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（30 项全通过）、`flutter build web --release`；内置浏览器窄屏实测合同卡片不再显示作废操作人与三点菜单、金额居右，点击「整装合同」可进入合同详情并展示摘要、字段与三项操作，已作废合同详情展示作废信息与变更单入口。
+- 风险：合同编辑仍沿用现有表单字段，分期计划暂未在详情页单独展示；删除合同仍不可恢复并一并移除变更单。
+
+## 账本流水详情、编辑与删除（2026-12-26）
+
+- **流水详情页**：新增 [transaction_detail_page.dart](client/lib/features/finance/transaction_detail_page.dart)，账本流水行与物品详情付款记录点击后进入「流水详情」，展示类型、状态、金额、完整日期时间、分类/付款类型/退款原因、关联物品/合同/原付款、物品成交价变化、记录人、备注及冲正信息；AppBar 提供编辑与删除图标入口，页内保留「标记已到账」「冲正流水/冲正退款」。页面监听财务状态刷新，编辑或删除后自动同步；删除支出前若存在退款记录（含已冲正）会弹窗阻止并提示先删除退款。冲正确认弹窗抽取到 [reversal_dialog.dart](client/lib/features/finance/reversal_dialog.dart)。
+- **记账表单支持编辑**：[add_transaction_page.dart](client/lib/features/finance/add_transaction_page.dart) 支持新增与编辑共用，回填金额、收支类型、付款类型/退款原因、关联物品/合同/原付款、分类、备注及日期时间；编辑时可选修改交易时间（新增流程也提交实际时间），退款模式下切换原付款会自动同步归属；已冲正流水保留冲正状态且不可通过编辑恢复有效，冲正状态隐藏退款到账选择。日期时间解析与完整显示新增 [time_format.dart](client/lib/core/format/time_format.dart) 工具。
+- **数据层与服务端**：[finance_repository.dart](client/lib/data/repositories/finance_repository.dart) 与 [finance_controller.dart](client/lib/features/finance/finance_controller.dart) 新增 `updateTransaction` / `deleteTransaction`，操作后同时刷新账本与物品状态；服务端新增 `PATCH /projects/{id}/transactions/{txId}` 与 `DELETE /projects/{id}/transactions/{txId}`（[transaction_edit.go](server/internal/finance/transaction_edit.go)），采用指针字段支持局部更新，校验成员关系与项目边界，预算随金额和归属重算。
+- **记账约束**：仍要求成员权限；改归属/改类型或删除支出时若存在退款记录（含已冲正）返回 `transaction_has_refunds`；有效退款累计不得超过原付款（`refund_exceeds_original`），原支出金额不得低于有效退款合计（`expense_below_refunds`）；已冲正流水不能通过编辑变为有效（`reversed_status`），其他字段仍可编辑。降价退款编辑时先恢复旧成交价再应用新调价，若物品成交价已被手工改动返回 `price_changed` 且不改账本；改挂原付款且未显式传归属时自动同步物品/合同并迁移调价；删除已到账降价退款时仅在物品成交价仍等于下调后价格时恢复原价。编辑与删除分别写入 `update_transaction`、`delete_transaction` 操作日志。
+- **测试**：新增 [transaction_edit_test.go](server/transaction_edit_test.go) 覆盖编辑/删除权限与项目隔离、家庭成员局部编辑、字段与预算同步、非法参数、退款累计与支出下限、归属与类型变更拦截、已冲正保护、降价退款编辑/待退切换/冲突、改挂原付款与删除恢复物品价、删除支出互斥与审计计数；[widget_test.dart](client/test/widget_test.dart) 新增两项测试覆盖流水详情展示、编辑回填与保存、删除确认、有退款支出删除拦截、退款详情与窄屏无溢出。
+- **验证**：`dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（26 项全通过）、`gofmt`、`go test ./...`（15.705s）、`flutter build web --release`。内置浏览器 384px 实测：账本流水行与物品详情付款记录均可进入「流水详情」，详情字段与冲正入口布局正常；临时流水可打开编辑页回填并保存备注、详情即时刷新并提示「已保存修改」，确认删除后返回账本、流水移除并提示「已删除流水」；临时测试流水已删除，未改动其他本地数据。
+- **账本行内动作收拢**：移除账本流水行内的「冲正流水/冲正退款」「标记已到账」图标按钮及对应传递参数，行内仅保留金额、状态与元信息，点击流水统一进入「流水详情」后再进行冲正、标记到账、编辑或删除；[widget_test.dart](client/test/widget_test.dart) 同步将列表内动作断言改为不存在，保留详情页动作断言。重新验证 `dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（28 项全通过）、`flutter build web --release`，内置浏览器窄屏截图确认流水行无多余图标且点击进入详情页后「冲正流水」入口正常。
+- **流水行信息精简与详情去重**：[finance_page.dart](client/lib/features/finance/finance_page.dart) 列表流水行不再展示分类、付款类型（如全款/合同分期）及冲正人，普通流水仅显示「记录人 · 时间」与备注，待退/已退/已冲正状态保留在元信息首位；[transaction_detail_page.dart](client/lib/features/finance/transaction_detail_page.dart) 仅在流水实际关联物品（`itemId` 非空）时显示「关联物品」，合同付款不再与「关联合同」重复展示同一名称。[widget_test.dart](client/test/widget_test.dart) 更新列表精简断言并新增合同付款详情去重测试。验证 `dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（29 项全通过）、`flutter build web --release`；内置浏览器实测列表行显示为「整装合同 -¥40,000.00 本地业主 · 11:10 首款」，详情页仅保留「关联合同 整装合同」。
+- 风险：删除为不可恢复操作，仅通过确认弹窗与操作日志留痕，未提供回收站或撤销；流水编辑无并发版本号，多人同时编辑同一笔以最后写入为准。
+
+## 合同编辑与删除（2026-12-26）
+
+- **服务端接口**：[routes.go](server/internal/finance/routes.go) 新增 `PATCH /projects/{id}/contracts/{contractId}` 与 `DELETE /projects/{id}/contracts/{contractId}`，实现位于 [contract_edit.go](server/internal/finance/contract_edit.go)。编辑采用指针字段支持局部更新，可修改名称、签约方、分类、基础价、内含软装额度、分期与备注，校验成员关系、项目边界、必填与长度、金额非负；保留原作废状态，已作废合同仍可编辑但预算仍按 0 计入。删除合同前检查是否存在任何关联流水（含已冲正），有则返回 `contract_has_transactions` 并提示先删除流水；无流水时在同一事务内移除其全部变更单和合同。编辑与删除分别写入 `update_contract`、`delete_contract` 操作日志，预算随基础价变化重新计算。
+- **客户端入口**：[finance_repository.dart](client/lib/data/repositories/finance_repository.dart) 与 [finance_controller.dart](client/lib/features/finance/finance_controller.dart) 新增 `updateContract` / `deleteContract` 并刷新财务状态；[finance_dialogs.dart](client/lib/features/finance/finance_dialogs.dart) 将新增合同表单改为新增/编辑共用的 `_ContractFormPage`，编辑时回填全部字段并默认展开选填区，补充分类与备注输入；[contract_card.dart](client/lib/features/finance/contract_card.dart) 合同操作菜单始终提供「编辑合同」「删除合同」，未作废合同保留记付款、发起变更单与作废合同。删除前若当前项目流水已引用该合同会弹窗阻止；确认弹窗提示不可恢复及变更单一并移除；[ops_repository.dart](client/lib/data/repositories/ops_repository.dart) 补充合同与流水编辑/删除的中文操作日志标签。
+- **测试**：新增 [contract_edit_test.go](server/contract_edit_test.go)，覆盖所有者/家庭管理员允许与访客/协作者/外部用户拒绝矩阵、跨项目隔离、局部编辑与预算重算、已批准变更差额保留一次、非法参数、已作废合同编辑、删除级联变更单、存在付款或已冲正流水时阻止删除、删除流水后可删合同、重复删除 404 与审计计数；[widget_test.dart](client/test/widget_test.dart) 新增两项合同测试，覆盖菜单编辑/删除入口、编辑表单回填与保存、删除确认与提示、有付款合同时客户端阻止删除，并同步更新窄屏/宽屏菜单断言。
+- **文档与验证**：更新 [docs/03-money.md](docs/03-money.md) 合同编辑/删除规则。`dart format lib test`（0 改动）、`flutter analyze`（无问题）、`flutter test`（28 项全通过）、`gofmt -l .`（无输出）、`go test -count=1 ./...`（17.054s）、`flutter build web --release`。内置浏览器窄屏实测：临时合同操作菜单显示五项操作，打开编辑页正确回填名称/基础价/签约方/分类/备注并默认展开选填区，修改名称和基础价保存后卡片即时刷新并提示「已保存修改」，确认删除后卡片移除并提示「合同已删除」，控制台零报错；临时合同已删除，未改动其他本地数据。
+- **卡片主行居右修复**：[contract_card.dart](client/lib/features/finance/contract_card.dart) 原先把金额放在 `Flexible(fit: loose)` 内的 `FittedBox`，flex 分配的空余宽度未被填满，导致金额与菜单在卡片中部而非最右。现改为标题 `Expanded`，金额用 `ConstrainedBox(maxWidth: 45%)` 包裹可按需缩放，金额与菜单整体贴齐卡片右侧；重新验证 `flutter analyze`、`flutter test`（28 项）、`flutter build web --release`，内置浏览器窄屏截图确认已居右。
+- 风险：合同编辑与删除无并发版本号，多人同时操作以最后写入为准；删除合同不可恢复，未提供回收站，且会一并物理删除其变更单；变更单本身仍只支持撤回/作废，尚无单独编辑或删除入口。本地开发 API 与 8081 静态服务当前保持运行，继续用带 `no-store` 与入口版本参数的服务方式。
+
+## 合并首页与记录，第 3 个导航改为「施工」（2026-12-26）
+
+- **导航调整**：[app.dart](client/lib/app.dart) 将 `/records` 分支替换为 `/site`（支持 `?tab=0|1|2` 直达，旧 `/records` 重定向至 `/home`）；[app_shell.dart](client/lib/features/shell/app_shell.dart) 第 3 个入口由「记录」改为「施工」（`Icons.construction`）；同步更新 [docs/01-product.md](docs/01-product.md) 与相关文案。
+- **首页合并完整现场记录流**：从 [records_page.dart](client/lib/features/records/records_page.dart) 抽出公共组件 `RecordTimelineSection`（完整保留搜索、房间/墙面/阶段/成员筛选、离线待发重发与异常草稿隔离，且单人项目隐藏冗余「全部成员」筛选）；[home_page.dart](client/lib/features/home/home_page.dart) 整合预算概览、待整改提醒、优先待办（最多 4 条）与完整记录流，提供「随手拍」FAB（`heroTag: 'fab_home'`）并移除重复的快捷图标栏，宽屏 ≥960px 支持主从布局。
+- **施工页升级为 MD3 `TabBar`**：[site_page.dart](client/lib/features/site/site_page.dart) 支持 `isTabRoot`，顶栏直接展示官方 `TabBar`（`阶段` | `验收` | `整改`）。
+- **合并后浏览器实测与筛选芯片加固**：内置浏览器 390×844 实测 [http://localhost:8081/#/home](http://localhost:8081/#/home) 首页完整正常显示（`已付净额`、`现场记录`、搜索框、`次卧 / 南墙 / 拆改` 筛选芯片、记录卡片、底部 `首页 / 物品 / 施工 / 账本 / 我的` 导航栏、右下角 `随手拍`），控制台零报错、50 条请求全成功。针对用户截图中出现的筛选芯片半截褪色裁切异常，为 [horizontal_tag_selector.dart](client/lib/core/widgets/horizontal_tag_selector.dart) 的 `HorizontalTagBar` 包裹 `Align(alignment: Alignment.centerLeft)`（避免 `Column(stretch)` 紧约束传给横向滚动条），并为 [records_page.dart](client/lib/features/records/records_page.dart) 与 `HorizontalTagSelector` 的芯片补齐稳定 `ValueKey` 与 `softWrap: false, maxLines: 1`。
+- **施工阶段关联与筛选条精简**：[record_detail_view.dart](client/lib/features/records/record_detail_view.dart)「编辑房间、墙面与阶段」与 [compose_record_page.dart](client/lib/features/records/compose_record_page.dart)「随手拍」的施工阶段改为直接关联 `siteControllerProvider.stages` 下拉选择（无配置阶段时降级为输入框，历史旧阶段名保留显示以防丢失），确保记录与施工页阶段统计对齐；[records_page.dart](client/lib/features/records/records_page.dart) 顶层筛选条移除冗余的「墙面」芯片，仅保留「房间」与「施工阶段」，墙面仍保留在搜索框检索与记录详情中。
+- **随手拍文案精简**：[compose_record_page.dart](client/lib/features/records/compose_record_page.dart) 删除底部草稿/断网提示文案、家庭成员顶行冗余状态文字以及共享开关副标，开关标题精简为「施工方与访客可见」。
+- **施工阶段详情独立页**：新增 [stage_detail_page.dart](client/lib/features/site/stage_detail_page.dart)，替换 [site_page.dart](client/lib/features/site/site_page.dart) 原先的阶段关联底部抽屉，采用 `rootNavigator: true` 全屏呈现；页内直接切换阶段状态、快速「加待办 / 加验收 / 加整改」（[site_form_pages.dart](client/lib/features/site/site_form_pages.dart) 的验收/整改表单同步支持 `initialStageName` 自动预选阶段），分区展示待办（可勾选/编辑）、现场记录（复用 `RecordSummaryCard` 可进入详情）、验收与整改；无关联时阶段副标精简为「暂无关联」。
+- **合同卡片排版重设计**：[contract_card.dart](client/lib/features/finance/contract_card.dart) 移除用 `·` 拼接换行的副标及重复基础价，改为左侧「合同名（最多 2 行）+ 副标（签约方/作废状态/作废人）」与右侧「总价（限宽缩放）+ 默认 48dp 操作菜单」互不挤压；有效合同新增细付款进度条，下方用对齐的 2～3 列小指标展示「已付 / 待付」（含批准变更差额时补「基础价」，作废合同显示「原合同价 / 已付」），软装额度与作废原因单独淡色行展示；变更单折叠区加独立顶部分隔线。
+- **验证**：`dart format`、`flutter analyze lib/features/finance/`（0 问题）、`flutter test`（29/29 通过，修复宽屏菜单 48dp 触控区定位与窄屏大字号溢出）、`flutter build web --release`、`gofmt -l .`、`go test ./...`。
+- 风险：尚未在真实浏览器/真机里逐页手工点验首页长列表滚动、宽屏主从布局和 `TabBar` 切换体验。
+
+## MD3 官方规范回归、导航栈修复与记录卡片重做（2026-12-26）
+
+- **恢复 Material 3 官方默认值**：移除上一轮在 [app.dart](client/lib/app.dart) 中自定义的无边框灰底 `inputDecorationTheme`、圆角 `cardTheme`、`chipTheme` 与 `expansionTileTheme`，保留 `useMaterial3: true`、`ColorScheme.fromSeed` 与统一的 `OutlineInputBorder()`。
+- **修复导航栈与底部抽屉被导航栏遮挡的规范问题**：[app_sheet.dart](client/lib/core/widgets/app_sheet.dart) 的 `showModalBottomSheet` 启用 `useRootNavigator: true`；全库 18 处次级详情页与表单页 `Navigator.of(context).push` 统一改为 `rootNavigator: true`，并给 `items`/`records`/`finance` 三个 `FloatingActionButton.extended` 补充唯一 `heroTag`，修复 `rootNavigator` 下 Hero tag 冲突。
+- **固定表单底栏与修正间距**：[app_form_page.dart](client/lib/core/widgets/app_form_page.dart) 将主提交按钮迁至带 `SafeArea` 与顶分隔线的 `bottomNavigationBar`；[item_edit_pages.dart](client/lib/features/items/item_edit_pages.dart)、[add_transaction_page.dart](client/lib/features/finance/add_transaction_page.dart)、[site_form_pages.dart](client/lib/features/site/site_form_pages.dart) 将表单字段间距统一为 `16dp`，并在 `CheckboxListTile` / `SwitchListTile` 前后留出 `8dp` 间距与 `12dp` 圆角，避免贴边与直角灰块高亮。
+- **重做记录卡片层级与统一 `Card` 语义**：[records_page.dart](client/lib/features/records/records_page.dart) 的 `RecordSummaryCard` 改为正文/缩略图置顶、底部单行统一淡色（`onSurfaceVariant`）元数据，移除四色杂乱拼接；主摘要卡（首页/账本预算与提醒）用 `Card.filled`，普通列表与分组卡统一用 `Card.outlined(margin: EdgeInsets.zero)`。
+- 验证通过：`dart format lib test`（67 个文件无改动）、`flutter analyze`（0 问题）、`flutter test`（24 项，抓出并修复 `rootNavigator` 下 FAB Hero tag 冲突）、`flutter build web --release`、`gofmt -l .`（无输出）、`go test ./...`。
+- 风险：本轮仍未在真实浏览器/真机逐页手工点验所有深层表单与软键盘同屏表现；若本地 8081 未重启或缓存了旧脚本需强刷查看。
+
+## UI 全局视觉降噪与表单/层级整改（2026-12-26）
+
+- 针对 12 张截图批注完成系统性 UI 整改：
+  - **MD3 主题与共享表单规范**：[app.dart](client/lib/app.dart) 统一采用无硬边框柔和填充卡片（`surfaceContainerLow`）与无默认硬框的轻底色输入框；[app_form_page.dart](client/lib/core/widgets/app_form_page.dart) 新增 `requiredLabel`（红色 `*` 替代 `（必填）/（选填）`）与 `OptionalFormSection`（低频选填默认折叠）。
+  - **首页与记录详情**：[home_page.dart](client/lib/features/home/home_page.dart) 删除顶部重复项目名胶囊与成员数行，多项目切换并入 AppBar 标题，预算概览突出单一主数字；[record_detail_view.dart](client/lib/features/records/record_detail_view.dart) 移除 6 个平权 Outlined Chip，改为淡色单行元信息 + 可选位置行，正文与照片回归主体。
+  - **账本、合同与流水**：[finance_page.dart](client/lib/features/finance/finance_page.dart) 重建预算主次层级（突出单一主金额 + 设上限入口，合并筛选条），收支流水去除重复分类/标题词并将退款状态精简为「待退/已退」；[contract_card.dart](client/lib/features/finance/contract_card.dart) 主行显示名称/计入总价/更多菜单，变更单默认折叠（有待审项时自动展开）；[finance_dialogs.dart](client/lib/features/finance/finance_dialogs.dart) 精简预算上限弹窗文案，新增合同与发起变更单迁移为独立表单页。
+  - **表单精简**：[add_transaction_page.dart](client/lib/features/finance/add_transaction_page.dart) 金额大字号置顶、`SegmentedButton` 切换收支，关联/分类/备注收进默认折叠区（带初始关联时自动展开）；[create_item_page.dart](client/lib/features/items/create_item_page.dart) 去掉冗余副标与示例提示，首屏仅留「物品名称 *」；[item_edit_pages.dart](client/lib/features/items/item_edit_pages.dart) 候选型号首屏仅留「型号 * / 品牌」，优缺点与毫米尺寸（`mm` 后缀）收进折叠分组；同步清理物品分组页卡片边框与其余表单的括号选填文案。
+  - **施工阶段与待办**：[site_page.dart](client/lib/features/site/site_page.dart) 阶段列表改为状态圆点 + 实时关联统计（记录/待办/验收/待整改数），点击阶段弹出关联详情抽屉，状态切换为行内轻量菜单，编辑/删除收进「阶段操作」更多菜单；新增/编辑待办迁至独立表单页 [site_form_pages.dart](client/lib/features/site/site_form_pages.dart) `TaskFormPage`，并同步精简验收与整改表单。
+- 验证通过：`dart format lib test`、`flutter analyze`（0 问题）、`flutter test`（24 项，同步更新合同菜单/变更单折叠/阶段操作菜单/流水去重断言，并修复 360px 1.5x 大字号首页预算副指标与合同主行溢出）、`flutter build web --release`、`gofmt -l .`（无输出）、`go test ./...`。
+- 风险：本轮未在浏览器或真机逐页人工点验所有新表单页与折叠态交互（仅由控件测试与 Web release 构建覆盖）；本地 8081 若未重启带 `no-store` 与版本参数的静态服务，需强刷以加载新构建。
+
+## 物品详情顶部精简与本机缓存排查（2026-12-26）
+
+- 物品详情顶部移除来源、进度、计划状态、房间、类别用中点拼接的一行文本：默认「自购」「进行中」不再展示，进度作为主状态单独一行；房间、类别、数量与非常规来源作为无分隔符的次级信息行；暂缓、仅预留、取消与「不计入计划」等异常计划状态保留在状态行。基本信息与关联现场记录收为 36px 紧凑图标；空分区隐藏 `0` 计数并压缩空态文案。
+- 本机页面未更新原因：`flutter build web` 产物与 8081 返回的 `main.dart.js` 均已包含新代码，但普通 `python3 -m http.server` 不返回缓存控制头，浏览器继续复用旧 `main.dart.js`（`transferSize=0`）。改用返回 `Cache-Control: no-store` 且为 `flutter_bootstrap.js` 的 `mainJsPath` 追加 `main.dart.js?v=<mtime>` 的本地静态服务后，页面立即加载新版本。
+- 验证通过：`dart format`、`flutter analyze`（0 问题）、`flutter test`（24 项，新增物品详情顶部状态/位置分层、隐藏默认噪声与空计数断言）、`flutter build web --release`、`gofmt -l .`（无输出）、`go test ./...`。内置浏览器窄屏实测顶部仅保留「待研究」状态与「卫生间 家电」位置信息，空态文案与按钮布局正常。
+- 风险：本机静态服务当前由后台临时进程提供，重启后需继续使用带 no-store 与入口版本参数的启动方式，否则旧浏览器 HTTP 缓存可能再次出现；本轮未新增仓库内开发服务脚本。
+
 ## v1.2.0 发布（2026-12-26）
 
 - GitHub Release `v1.2.0` 已发布：https://github.com/Extra2001/renojot/releases/tag/v1.2.0 ，包含 `RenoJot-v1.2.0-android.apk`（通用 APK，`versionName=1.2.0`、`versionCode=3`，正式签名证书 `CN=RenoJot Android Release`，SHA-256 `9a1a2f3d0d3d5db8e88feec780916412295ceaeef5d82509ad0f15e54bd6db8a`，接口指向 `https://renojot.lab.buaaer.top`）、`RenoJot-v1.2.0-web.zip`（正式 Web 构建，接口已指向生产地址，SHA-256 `229e5e8c6eb237fa2c0cf603e384b6d4c800536c28901a039a4e987ef8b8ffc1`）和 `SHA256SUMS.txt`。

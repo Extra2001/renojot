@@ -2,16 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/format/money_format.dart';
-import 'package:renojot/features/finance/add_transaction_page.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
-import 'package:renojot/features/items/create_item_page.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/compose_record_page.dart';
 import 'package:renojot/features/records/record_controller.dart';
 import 'package:renojot/features/records/record_detail_view.dart';
 import 'package:renojot/features/records/records_page.dart';
 import 'package:renojot/features/site/site_controller.dart';
-import 'package:renojot/features/site/site_page.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -32,371 +29,314 @@ class HomePage extends ConsumerWidget {
             budget.netPaidCents > 0 ||
             budget.remainingReserveCents > 0);
     final topTasks = siteState.topFourOpenTasks;
-    final recentRecords = recState.records.take(4).toList(growable: false);
-    final pending = recState.currentProjectPending;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(activeProject?.name ?? '新家记'),
-        actions: [
-          if (projState.projects.length > 1)
-            PopupMenuButton<String>(
-              tooltip: '切换项目',
-              icon: const Icon(Icons.swap_horiz),
-              onSelected: (id) => ref
-                  .read(projectControllerProvider.notifier)
-                  .selectProject(id),
-              itemBuilder: (ctx) => [
-                for (final p in projState.projects)
-                  PopupMenuItem<String>(
-                    value: p.id,
-                    child: Text(
-                      p.id == activeProject?.id ? '✓ ${p.name}' : p.name,
-                    ),
-                  ),
-              ],
-            ),
-          IconButton(
-            tooltip: '刷新',
-            onPressed: () =>
-                ref.read(recordControllerProvider.notifier).reconnectAndSync(),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () =>
-            ref.read(recordControllerProvider.notifier).reconnectAndSync(),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 840),
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (projState.revokedNotice != null) ...[
-                  Card.outlined(
-                    child: ListTile(
-                      leading: Icon(Icons.info_outline, color: cs.error),
-                      title: Text(projState.revokedNotice!),
-                      trailing: IconButton(
-                        onPressed: () => ref
-                            .read(projectControllerProvider.notifier)
-                            .clearRevokedNotice(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                // 当前项目与成员概览
-                if (activeProject != null)
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Chip(
-                        avatar: const Icon(Icons.home_outlined, size: 18),
-                        label: Text(
-                          '${activeProject.name} · ${activeProject.roleLabel}',
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isMasterDetail = constraints.maxWidth >= 960;
+
+        Widget buildFeed() => RefreshIndicator(
+          onRefresh: () =>
+              ref.read(recordControllerProvider.notifier).reconnectAndSync(),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 840),
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+                children: [
+                  if (projState.revokedNotice != null) ...[
+                    Card.filled(
+                      margin: EdgeInsets.zero,
+                      color: cs.errorContainer.withValues(alpha: 0.45),
+                      child: ListTile(
+                        leading: Icon(Icons.info_outline, color: cs.error),
+                        title: Text(projState.revokedNotice!),
+                        trailing: IconButton(
+                          onPressed: () => ref
+                              .read(projectControllerProvider.notifier)
+                              .clearRevokedNotice(),
+                          icon: const Icon(Icons.close),
                         ),
                       ),
-                      if (projState.members.isNotEmpty)
-                        Text(
-                          '共 ${projState.members.length} 位成员',
-                          style: tt.bodySmall?.copyWith(
-                            color: cs.onSurfaceVariant,
-                          ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (siteState.unresolvedIssueCount > 0) ...[
+                    Card.filled(
+                      margin: EdgeInsets.zero,
+                      color: cs.errorContainer.withValues(alpha: 0.45),
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.build_circle_outlined,
+                          color: cs.error,
                         ),
-                      if (siteState.unresolvedIssueCount > 0)
-                        ActionChip(
-                          avatar: Icon(
-                            Icons.build_circle_outlined,
-                            size: 18,
-                            color: cs.error,
-                          ),
-                          label: Text(
-                            '待整改 ${siteState.unresolvedIssueCount} 项',
-                          ),
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => const SitePage(initialTab: 2),
-                              ),
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                // 仅家庭成员可见预算概览；无数据时不显示空卡片
-                if (hasBudgetData) ...[
-                  const SizedBox(height: 14),
-                  Card.outlined(
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
+                        title: Text('待整改 ${siteState.unresolvedIssueCount} 项'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => context.go('/site?tab=2'),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  // 仅家庭成员可见预算概览；突出单一主指标
+                  if (hasBudgetData) ...[
+                    _HomeBudgetSummaryCard(
+                      budget: budget,
                       onTap: () => context.go('/finance'),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Wrap(
-                          spacing: 24,
-                          runSpacing: 8,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '可用余额',
-                                  style: tt.labelSmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                                Text(
-                                  formatYuanFromCents(
-                                    budget.availableBalanceCents,
-                                    emptyLabel: '未设上限',
-                                  ),
-                                  style: tt.titleMedium?.copyWith(
-                                    color:
-                                        (budget.availableBalanceCents ?? 0) < 0
-                                        ? cs.error
-                                        : cs.onSurface,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '已付净额',
-                                  style: tt.labelSmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                                Text(
-                                  formatYuanFromCents(budget.netPaidCents),
-                                  style: tt.titleMedium,
-                                ),
-                              ],
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  '预计结余',
-                                  style: tt.labelSmall?.copyWith(
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                                Text(
-                                  formatYuanFromCents(
-                                    budget.projectedBalanceCents,
-                                    emptyLabel: '未设上限',
-                                  ),
-                                  style: tt.titleMedium?.copyWith(
-                                    color:
-                                        (budget.projectedBalanceCents ?? 0) < 0
-                                        ? cs.error
-                                        : cs.onSurface,
-                                  ),
-                                ),
-                              ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  // 当前节点最优先 4 条待办
+                  if (topTasks.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Expanded(child: Text('当前优先待办', style: tt.titleMedium)),
+                        TextButton(
+                          onPressed: () => context.go('/site?tab=0'),
+                          child: const Text('查看全部'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Card.outlined(
+                      margin: EdgeInsets.zero,
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          for (int i = 0; i < topTasks.length; i++) ...[
+                            if (i > 0)
+                              const Divider(
+                                height: 1,
+                                indent: 16,
+                                endIndent: 16,
+                              ),
+                            CheckboxListTile(
+                              value: topTasks[i].isDone,
+                              onChanged: isFamily
+                                  ? (_) => ref
+                                        .read(siteControllerProvider.notifier)
+                                        .toggleTask(topTasks[i])
+                                  : null,
+                              title: Text(topTasks[i].title),
+                              subtitle:
+                                  topTasks[i].stageName.isNotEmpty ||
+                                      topTasks[i].dueDate.isNotEmpty
+                                  ? Text(
+                                      [
+                                        if (topTasks[i].stageName.isNotEmpty)
+                                          topTasks[i].stageName,
+                                        if (topTasks[i].dueDate.isNotEmpty)
+                                          '截止 ${topTasks[i].dueDate}',
+                                      ].join(' · '),
+                                    )
+                                  : null,
                             ),
                           ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                // 常用操作（严格按角色权限显隐）
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (canWrite)
-                      FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const ComposeRecordPage(),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.add_a_photo_outlined),
-                        label: Text(
-                          recState.composeDraft.isEmpty ? '随手拍' : '继续编辑草稿',
-                        ),
-                      ),
-                    if (isFamily) ...[
-                      IconButton.filledTonal(
-                        tooltip: '记一笔',
-                        onPressed: () => openAddTransactionPage(context),
-                        icon: const Icon(Icons.payments_outlined),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip: '加物品',
-                        onPressed: () => openCreateItemPage(context),
-                        icon: const Icon(Icons.add_shopping_cart_outlined),
-                      ),
-                    ],
-                    IconButton.outlined(
-                      tooltip: '施工与验收',
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const SitePage(),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.fact_check_outlined),
-                    ),
-                  ],
-                ),
-                // 当前节点最优先 4 条待办
-                if (topTasks.isNotEmpty) ...[
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(child: Text('当前优先待办', style: tt.titleMedium)),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => const SitePage(initialTab: 0),
-                            ),
-                          );
-                        },
-                        child: const Text('查看全部'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Card.outlined(
-                    child: Column(
-                      children: [
-                        for (int i = 0; i < topTasks.length; i++) ...[
-                          if (i > 0) const Divider(height: 1),
-                          CheckboxListTile(
-                            value: topTasks[i].isDone,
-                            onChanged: isFamily
-                                ? (_) => ref
-                                      .read(siteControllerProvider.notifier)
-                                      .toggleTask(topTasks[i])
-                                : null,
-                            title: Text(topTasks[i].title),
-                            subtitle:
-                                topTasks[i].stageName.isNotEmpty ||
-                                    topTasks[i].dueDate.isNotEmpty
-                                ? Text(
-                                    [
-                                      if (topTasks[i].stageName.isNotEmpty)
-                                        topTasks[i].stageName,
-                                      if (topTasks[i].dueDate.isNotEmpty)
-                                        '截止 ${topTasks[i].dueDate}',
-                                    ].join(' · '),
-                                  )
-                                : null,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-                // 暂未发出提醒
-                if (pending.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  Card.outlined(
-                    color: cs.errorContainer.withValues(alpha: 0.35),
-                    child: Column(
-                      children: [
-                        ListTile(
-                          leading: Icon(
-                            Icons.cloud_off_outlined,
-                            color: cs.error,
-                          ),
-                          title: Text('有 ${pending.length} 条记录暂未发出'),
-                          subtitle: const Text('网络恢复后，可在「记录」页重发'),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () => context.go('/records'),
-                              child: const Text('去重发'),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(child: Text('最近记录', style: tt.titleMedium)),
-                    TextButton(
-                      onPressed: () => context.go('/records'),
-                      child: const Text('查看全部'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (recState.isLoading && recentRecords.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 32),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (recentRecords.isEmpty)
-                  Card.outlined(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('还没有装修现场记录', style: tt.titleSmall),
-                          const SizedBox(height: 6),
-                          Text(
-                            canWrite ? '拍张照片或记一句话，家人就能看到。' : '当前暂无共享给访客的施工记录。',
-                            style: tt.bodyMedium?.copyWith(
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
                         ],
                       ),
                     ),
-                  )
-                else
-                  for (final rec in recentRecords)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: RecordSummaryCard(
-                        record: rec,
-                        onTap: () {
-                          ref
-                              .read(recordControllerProvider.notifier)
-                              .selectRecord(rec.id);
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  RecordDetailPage(recordId: rec.id),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-              ],
+                    const SizedBox(height: 20),
+                  ],
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('现场记录', style: tt.titleMedium),
+                  ),
+                  RecordTimelineSection(
+                    recState: recState,
+                    members: projState.members,
+                    isMasterDetail: isMasterDetail,
+                    canWrite: canWrite,
+                  ),
+                ],
+              ),
             ),
+          ),
+        );
+
+        return Scaffold(
+          appBar: AppBar(
+            title: projState.projects.length > 1 && activeProject != null
+                ? PopupMenuButton<String>(
+                    tooltip: '切换项目',
+                    onSelected: (id) => ref
+                        .read(projectControllerProvider.notifier)
+                        .selectProject(id),
+                    itemBuilder: (ctx) => [
+                      for (final p in projState.projects)
+                        PopupMenuItem<String>(
+                          value: p.id,
+                          child: Text(
+                            p.id == activeProject.id ? '✓ ${p.name}' : p.name,
+                          ),
+                        ),
+                    ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            activeProject.name,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down),
+                      ],
+                    ),
+                  )
+                : Text(activeProject?.name ?? '新家记'),
+            actions: [
+              IconButton(
+                tooltip: '刷新',
+                onPressed: () => ref
+                    .read(recordControllerProvider.notifier)
+                    .reconnectAndSync(),
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+          floatingActionButton: canWrite
+              ? FloatingActionButton.extended(
+                  heroTag: 'fab_home',
+                  onPressed: () {
+                    Navigator.of(context, rootNavigator: true).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ComposeRecordPage(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: Text(recState.composeDraft.isEmpty ? '随手拍' : '继续草稿'),
+                )
+              : null,
+          body: isMasterDetail
+              ? Row(
+                  children: [
+                    SizedBox(width: 440, child: buildFeed()),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: recState.selectedRecord == null
+                          ? const Center(child: Text('选择左侧一条记录查看详情与原图'))
+                          : RecordDetailView(
+                              key: ValueKey(recState.selectedRecord!.id),
+                              record: recState.selectedRecord!,
+                            ),
+                    ),
+                  ],
+                )
+              : buildFeed(),
+        );
+      },
+    );
+  }
+}
+
+class _HomeBudgetSummaryCard extends StatelessWidget {
+  const _HomeBudgetSummaryCard({required this.budget, required this.onTap});
+
+  final dynamic budget;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final hasCap = budget.budgetCapCents != null;
+    final primaryLabel = hasCap ? '预计结余' : '已付净额';
+    final int primaryCents = hasCap
+        ? (budget.projectedBalanceCents ?? 0)
+        : budget.netPaidCents;
+
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    primaryLabel,
+                    style: tt.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 18,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                formatYuanFromCents(primaryCents),
+                style: tt.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: hasCap && primaryCents < 0 ? cs.error : cs.onSurface,
+                ),
+              ),
+              if (hasCap) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 24,
+                  runSpacing: 6,
+                  children: [
+                    _MiniBudgetStat(
+                      label: '可用余额',
+                      value: formatYuanFromCents(budget.availableBalanceCents),
+                      isNegative: (budget.availableBalanceCents ?? 0) < 0,
+                    ),
+                    _MiniBudgetStat(
+                      label: '已付净额',
+                      value: formatYuanFromCents(budget.netPaidCents),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: 4),
+                Text(
+                  '未设预算上限',
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _MiniBudgetStat extends StatelessWidget {
+  const _MiniBudgetStat({
+    required this.label,
+    required this.value,
+    this.isNegative = false,
+  });
+
+  final String label;
+  final String value;
+  final bool isNegative;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      children: [
+        Text(label, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+        Text(
+          value,
+          style: tt.labelLarge?.copyWith(
+            color: isNegative ? cs.error : cs.onSurface,
+          ),
+        ),
+      ],
     );
   }
 }

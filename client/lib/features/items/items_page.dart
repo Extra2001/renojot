@@ -88,6 +88,7 @@ class ItemsPage extends ConsumerWidget {
             ],
           ),
           floatingActionButton: FloatingActionButton.extended(
+            heroTag: 'fab_items',
             onPressed: () => openCreateItemPage(context),
             icon: const Icon(Icons.add),
             label: const Text('加物品'),
@@ -155,7 +156,7 @@ class _ItemListColumn extends ConsumerWidget {
     Future<void> openItem(ProcurementItem it) async {
       await ref.read(itemControllerProvider.notifier).loadDetail(it.id);
       if (!isMasterDetail && context.mounted) {
-        await Navigator.of(context).push(
+        await Navigator.of(context, rootNavigator: true).push(
           MaterialPageRoute<void>(
             builder: (_) => ItemDetailPage(itemId: it.id),
           ),
@@ -234,6 +235,7 @@ class _ItemListColumn extends ConsumerWidget {
             )
           else if (visible.isEmpty)
             Card.outlined(
+              margin: EdgeInsets.zero,
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:renojot/data/models/models.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
+import 'package:renojot/features/site/site_controller.dart';
 import 'package:uuid/uuid.dart';
 
 class ComposeRecordPage extends ConsumerWidget {
@@ -366,13 +367,11 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                       child: const Text('重新保存草稿'),
                     ),
                   ],
-                  if (activeProject != null)
+                  if (activeProject != null && !activeProject.isFamilyMember)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
-                        activeProject.isFamilyMember
-                            ? '项目：${activeProject.name} · ${_shareWithExternal ? '施工方与访客可见' : '仅家人可见'}'
-                            : '项目：${activeProject.name} · 对项目成员共享',
+                        '${activeProject.name} · 对项目成员共享',
                         style: tt.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -431,14 +430,17 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                               ? Icons.expand_less
                               : Icons.expand_more,
                         ),
-                        label: const Text('房间 / 墙面 / 阶段（选填）'),
+                        label: const Text('房间 / 墙面 / 阶段'),
                       ),
                     ],
                   ),
                   if (activeProject?.isFamilyMember == true) ...[
                     const SizedBox(height: 8),
                     SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       value: _shareWithExternal,
                       onChanged: _submitting
                           ? null
@@ -446,62 +448,100 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                               setState(() => _shareWithExternal = v);
                               _saveDraft();
                             },
-                      title: const Text('共享给施工方与访客'),
-                      subtitle: const Text('关闭仅家人可见，开启后用于验收留证或交底'),
+                      title: const Text('施工方与访客可见'),
                     ),
                   ],
                   if (_showOptionalMeta) ...[
                     const SizedBox(height: 12),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final wide = constraints.maxWidth >= 654;
-                        final fieldWidth = wide
-                            ? (constraints.maxWidth - 24) / 3
-                            : constraints.maxWidth;
-                        return Wrap(
-                          spacing: 12,
-                          runSpacing: 12,
-                          children: [
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextField(
-                                enabled: !_submitting,
-                                controller: _roomController,
-                                onChanged: (_) => _saveDraft(),
-                                decoration: const InputDecoration(
-                                  labelText: '房间（选填）',
-                                  hintText: '例如：餐厅、主卧',
-                                  border: OutlineInputBorder(),
+                    Builder(
+                      builder: (context) {
+                        final stages = ref.watch(siteControllerProvider).stages;
+                        final stageNames = [for (final s in stages) s.name];
+                        final currentStage = _stageController.text.trim();
+                        if (currentStage.isNotEmpty &&
+                            stageNames.isNotEmpty &&
+                            !stageNames.contains(currentStage)) {
+                          stageNames.add(currentStage);
+                        }
+                        return LayoutBuilder(
+                          builder: (context, constraints) {
+                            final wide = constraints.maxWidth >= 654;
+                            final fieldWidth = wide
+                                ? (constraints.maxWidth - 24) / 3
+                                : constraints.maxWidth;
+                            return Wrap(
+                              spacing: 12,
+                              runSpacing: 16,
+                              children: [
+                                SizedBox(
+                                  width: fieldWidth,
+                                  child: TextField(
+                                    enabled: !_submitting,
+                                    controller: _roomController,
+                                    onChanged: (_) => _saveDraft(),
+                                    decoration: const InputDecoration(
+                                      labelText: '房间',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextField(
-                                enabled: !_submitting,
-                                controller: _wallController,
-                                onChanged: (_) => _saveDraft(),
-                                decoration: const InputDecoration(
-                                  labelText: '墙面（选填）',
-                                  hintText: '例如：北墙、电视墙',
-                                  border: OutlineInputBorder(),
+                                SizedBox(
+                                  width: fieldWidth,
+                                  child: TextField(
+                                    enabled: !_submitting,
+                                    controller: _wallController,
+                                    onChanged: (_) => _saveDraft(),
+                                    decoration: const InputDecoration(
+                                      labelText: '墙面',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextField(
-                                enabled: !_submitting,
-                                controller: _stageController,
-                                onChanged: (_) => _saveDraft(),
-                                decoration: const InputDecoration(
-                                  labelText: '施工阶段（选填）',
-                                  hintText: '例如：水电、防水、定制',
-                                  border: OutlineInputBorder(),
+                                SizedBox(
+                                  width: fieldWidth,
+                                  child: stageNames.isNotEmpty
+                                      ? DropdownButtonFormField<String>(
+                                          initialValue: currentStage,
+                                          isExpanded: true,
+                                          decoration: const InputDecoration(
+                                            labelText: '施工阶段',
+                                            border: OutlineInputBorder(),
+                                          ),
+                                          items: [
+                                            const DropdownMenuItem(
+                                              value: '',
+                                              child: Text('不限阶段'),
+                                            ),
+                                            for (final name in stageNames)
+                                              DropdownMenuItem(
+                                                value: name,
+                                                child: Text(name),
+                                              ),
+                                          ],
+                                          onChanged: _submitting
+                                              ? null
+                                              : (v) {
+                                                  setState(
+                                                    () =>
+                                                        _stageController.text =
+                                                            v ?? '',
+                                                  );
+                                                  _saveDraft();
+                                                },
+                                        )
+                                      : TextField(
+                                          enabled: !_submitting,
+                                          controller: _stageController,
+                                          onChanged: (_) => _saveDraft(),
+                                          decoration: const InputDecoration(
+                                            labelText: '施工阶段',
+                                            border: OutlineInputBorder(),
+                                          ),
+                                        ),
                                 ),
-                              ),
-                            ),
-                          ],
+                              ],
+                            );
+                          },
                         );
                       },
                     ),
@@ -547,11 +587,6 @@ class _ComposeRecordPageState extends ConsumerState<_Editor> {
                           )
                         : const Icon(Icons.cloud_upload_outlined),
                     label: Text(_submitting ? '正在保存...' : '保存记录'),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '返回会自动保存草稿；断网时暂存本机，可稍后重发。',
-                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ],
               ),

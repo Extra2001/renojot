@@ -425,6 +425,9 @@ func SerializeTransaction(r *core.Record, targetName string) map[string]any {
 		"reversedByName":        r.GetString("reversedByName"),
 		"reversedAt":            formatDateTimeField(r, "reversedAt"),
 		"reverseReason":         r.GetString("reverseReason"),
+		"keepItemPrice":         r.GetBool("keepItemPrice"),
+		"itemPriceBeforeCents":  ParseOptionalInt64(r.GetString("itemPriceBeforeCentsStr")),
+		"itemPriceAfterCents":   ParseOptionalInt64(r.GetString("itemPriceAfterCentsStr")),
 		"created":               r.GetString("created"),
 	}
 }

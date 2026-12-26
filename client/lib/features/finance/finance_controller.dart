@@ -172,6 +172,7 @@ class FinanceController extends Notifier<FinanceState> {
     String originalTransactionId = '',
     bool adjustItemConfirmedTotal = false,
     String note = '',
+    String occurredAt = '',
     String? clientOpId,
   }) async {
     final projectId = state.projectId;
@@ -193,10 +194,80 @@ class FinanceController extends Notifier<FinanceState> {
           originalTransactionId: originalTransactionId,
           adjustItemConfirmedTotal: adjustItemConfirmedTotal,
           note: note,
+          occurredAt: occurredAt,
           clientOpId: clientOpId ?? _uuid.v4(),
         );
     await refresh(projectId: projectId, silent: true);
     return created;
+  }
+
+  Future<LedgerTransaction> updateTransaction({
+    required String transactionId,
+    String itemId = '',
+    String contractId = '',
+    String category = '',
+    String txType = 'expense',
+    String paymentStage = 'full',
+    required int amountCents,
+    String status = 'settled',
+    String refundKind = '',
+    String originalTransactionId = '',
+    bool adjustItemConfirmedTotal = false,
+    required String occurredAt,
+    String note = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    final updated = await ref
+        .read(financeRepositoryProvider)
+        .updateTransaction(
+          projectId: projectId,
+          transactionId: transactionId,
+          itemId: itemId,
+          contractId: contractId,
+          category: category,
+          txType: txType,
+          paymentStage: paymentStage,
+          amountCents: amountCents,
+          status: status,
+          refundKind: refundKind,
+          originalTransactionId: originalTransactionId,
+          adjustItemConfirmedTotal: adjustItemConfirmedTotal,
+          occurredAt: occurredAt,
+          note: note,
+        );
+    if (state.projectId != projectId) return updated;
+    await Future.wait([
+      refresh(projectId: projectId, silent: true),
+      ref
+          .read(itemControllerProvider.notifier)
+          .refresh(projectId: projectId, silent: true),
+    ]);
+    return updated;
+  }
+
+  Future<void> deleteTransaction(String transactionId) async {
+    final projectId = state.projectId;
+    if (projectId == null) {
+      throw const AppError(kind: AppErrorKind.validation, message: '请先选择项目');
+    }
+    await ref
+        .read(financeRepositoryProvider)
+        .deleteTransaction(projectId: projectId, transactionId: transactionId);
+    if (state.projectId != projectId) return;
+    state = state.copyWith(
+      transactions: state.transactions
+          .where((t) => t.id != transactionId)
+          .toList(growable: false),
+    );
+    await Future.wait([
+      refresh(projectId: projectId, silent: true),
+      ref
+          .read(itemControllerProvider.notifier)
+          .refresh(projectId: projectId, silent: true),
+    ]);
   }
 
   Future<void> settleRefund(String transactionId) async {
@@ -257,6 +328,43 @@ class FinanceController extends Notifier<FinanceState> {
           softFurnishingAllowanceCents: softFurnishingAllowanceCents,
           notes: notes,
         );
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> updateContract({
+    required String contractId,
+    required String title,
+    String vendorName = '',
+    String category = '',
+    required int baseAmountCents,
+    int softFurnishingAllowanceCents = 0,
+    String notes = '',
+  }) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .updateContract(
+          projectId: projectId,
+          contractId: contractId,
+          title: title,
+          vendorName: vendorName,
+          category: category,
+          baseAmountCents: baseAmountCents,
+          softFurnishingAllowanceCents: softFurnishingAllowanceCents,
+          notes: notes,
+        );
+    if (state.projectId != projectId) return;
+    await refresh(projectId: projectId, silent: true);
+  }
+
+  Future<void> deleteContract(String contractId) async {
+    final projectId = state.projectId;
+    if (projectId == null) return;
+    await ref
+        .read(financeRepositoryProvider)
+        .deleteContract(projectId: projectId, contractId: contractId);
+    if (state.projectId != projectId) return;
     await refresh(projectId: projectId, silent: true);
   }
 

@@ -365,6 +365,9 @@ class LedgerTransaction {
     this.reversedByName = '',
     this.reversedAt = '',
     this.reverseReason = '',
+    this.keepItemPrice = false,
+    this.itemPriceBeforeCents,
+    this.itemPriceAfterCents,
   });
 
   final String id;
@@ -386,6 +389,9 @@ class LedgerTransaction {
   final String reversedByName;
   final String reversedAt;
   final String reverseReason;
+  final bool keepItemPrice;
+  final int? itemPriceBeforeCents;
+  final int? itemPriceAfterCents;
 
   bool get isRefund => txType == 'refund';
   bool get isPendingRefund => status == 'pending_refund';
@@ -411,6 +417,9 @@ class LedgerTransaction {
       reversedByName: (json['reversedByName'] ?? '').toString(),
       reversedAt: (json['reversedAt'] ?? '').toString(),
       reverseReason: (json['reverseReason'] ?? '').toString(),
+      keepItemPrice: json['keepItemPrice'] == true,
+      itemPriceBeforeCents: _optInt(json['itemPriceBeforeCents']),
+      itemPriceAfterCents: _optInt(json['itemPriceAfterCents']),
     );
   }
 }

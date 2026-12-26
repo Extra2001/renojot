@@ -15,8 +15,8 @@ import 'package:renojot/features/me/me_page.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/projects/project_onboarding_page.dart';
 import 'package:renojot/features/providers.dart';
-import 'package:renojot/features/records/records_page.dart';
 import 'package:renojot/features/shell/app_shell.dart';
+import 'package:renojot/features/site/site_page.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
   void trigger() => notifyListeners();
@@ -58,6 +58,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (loc == '/auth' || loc == '/onboarding' || loc == '/loading') {
         return '/home';
       }
+      if (loc == '/records') {
+        return '/home';
+      }
       final active = proj.activeProject;
       if (active != null &&
           !active.isFamilyMember &&
@@ -93,7 +96,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           StatefulShellBranch(
             routes: [
-              GoRoute(path: '/records', builder: (_, _) => const RecordsPage()),
+              GoRoute(
+                path: '/site',
+                builder: (_, state) {
+                  final tab =
+                      int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
+                  return SitePage(initialTab: tab, isTabRoot: true);
+                },
+              ),
             ],
           ),
           StatefulShellBranch(
@@ -125,6 +135,22 @@ class RenoJotApp extends ConsumerWidget {
     'Noto Sans SC',
   ];
 
+  static ThemeData _buildTheme(Brightness brightness) {
+    final cs = ColorScheme.fromSeed(
+      seedColor: _seedColor,
+      brightness: brightness,
+    );
+    return ThemeData(
+      useMaterial3: true,
+      fontFamilyFallback: _scFontFallback,
+      colorScheme: cs,
+      // 保留 MD3 官方默认形状与配色，仅统一 Outlined 输入框样式
+      inputDecorationTheme: const InputDecorationTheme(
+        border: OutlineInputBorder(),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
@@ -134,22 +160,8 @@ class RenoJotApp extends ConsumerWidget {
       title: '${AppConfig.appNameZh} · ${AppConfig.appNameEn}',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      theme: ThemeData(
-        useMaterial3: true,
-        fontFamilyFallback: _scFontFallback,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _seedColor,
-          brightness: Brightness.light,
-        ),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        fontFamilyFallback: _scFontFallback,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _seedColor,
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: _buildTheme(Brightness.light),
+      darkTheme: _buildTheme(Brightness.dark),
       locale: const Locale.fromSubtags(
         languageCode: 'zh',
         scriptCode: 'Hans',

@@ -23,8 +23,10 @@ class RecordsPage extends ConsumerWidget {
       builder: (context, constraints) {
         final isMasterDetail = constraints.maxWidth >= 960;
         void openSite() {
-          Navigator.of(context)
-              .push(MaterialPageRoute<void>(builder: (_) => const SitePage()));
+          Navigator.of(
+            context,
+            rootNavigator: true,
+          ).push(MaterialPageRoute<void>(builder: (_) => const SitePage()));
         }
 
         return Scaffold(
@@ -59,8 +61,9 @@ class RecordsPage extends ConsumerWidget {
           ),
           floatingActionButton: canWrite
               ? FloatingActionButton.extended(
+                  heroTag: 'fab_records',
                   onPressed: () {
-                    Navigator.of(context).push(
+                    Navigator.of(context, rootNavigator: true).push(
                       MaterialPageRoute<void>(
                         builder: (_) => const ComposeRecordPage(),
                       ),
@@ -105,8 +108,10 @@ class RecordsPage extends ConsumerWidget {
   }
 }
 
-class _RecordTimelineList extends ConsumerStatefulWidget {
-  const _RecordTimelineList({
+/// 可嵌入首页或独立页面的现场记录时间线（含搜索、筛选、离线待发与异常草稿处理）。
+class RecordTimelineSection extends ConsumerStatefulWidget {
+  const RecordTimelineSection({
+    super.key,
     required this.recState,
     required this.members,
     required this.isMasterDetail,
@@ -119,11 +124,11 @@ class _RecordTimelineList extends ConsumerStatefulWidget {
   final bool canWrite;
 
   @override
-  ConsumerState<_RecordTimelineList> createState() =>
-      _RecordTimelineListState();
+  ConsumerState<RecordTimelineSection> createState() =>
+      _RecordTimelineSectionState();
 }
 
-class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
+class _RecordTimelineSectionState extends ConsumerState<RecordTimelineSection> {
   late final TextEditingController _searchController;
 
   @override
@@ -175,17 +180,15 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
     final pending = recState.currentProjectPending;
     final visible = recState.visibleRecords;
     final rooms = recState.availableRooms;
-    final walls = recState.availableWalls;
     final stages = recState.availableStages;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
-    return RefreshIndicator(
-      onRefresh: () => ref.read(recordControllerProvider.notifier).refresh(),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-        children: [
-          // 关键词检索（支持按内容、房间、墙面、阶段检索）
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 关键词检索（支持按内容、房间、墙面、阶段检索）
+        if (recState.records.isNotEmpty || recState.hasActiveFilters) ...[
           TextField(
             controller: _searchController,
             onChanged: (v) =>
@@ -209,244 +212,235 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
               isDense: true,
             ),
           ),
-          const SizedBox(height: 10),
-          // 房间 / 墙面 / 阶段组合筛选
-          if (rooms.isNotEmpty || walls.isNotEmpty || stages.isNotEmpty) ...[
-            HorizontalTagBar(
-              children: [
-                for (final r in rooms)
-                  FilterChip(
-                    label: Text(r),
-                    selected: recState.filterRoom == r,
-                    showCheckmark: false,
-                    onSelected: (_) => ref
-                        .read(recordControllerProvider.notifier)
-                        .setFilterRoom(recState.filterRoom == r ? null : r),
-                  ),
-                for (final w in walls)
-                  FilterChip(
-                    label: Text(w),
-                    selected: recState.filterWall == w,
-                    showCheckmark: false,
-                    onSelected: (_) => ref
-                        .read(recordControllerProvider.notifier)
-                        .setFilterWall(recState.filterWall == w ? null : w),
-                  ),
-                for (final s in stages)
-                  FilterChip(
-                    label: Text(s),
-                    selected: recState.filterStage == s,
-                    showCheckmark: false,
-                    onSelected: (_) => ref
-                        .read(recordControllerProvider.notifier)
-                        .setFilterStage(recState.filterStage == s ? null : s),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-          ],
-          // 按记录人筛选
-          if (widget.members.isNotEmpty) ...[
-            HorizontalTagSelector<String?>(
-              items: [
-                const TagItem<String?>(null, '全部成员'),
-                for (final m in widget.members)
-                  TagItem<String?>(m.userId, m.name),
-              ],
-              selected: recState.filterAuthorId,
-              deselectable: true,
-              onSelected: (v) => ref
-                  .read(recordControllerProvider.notifier)
-                  .setFilterAuthor(v),
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (recState.draftError != null)
-            ListTile(
-              title: Text(recState.draftError!),
-              trailing: TextButton(
-                onPressed: () =>
-                    ref.read(recordControllerProvider.notifier).restoreDrafts(),
-                child: const Text('重试'),
-              ),
-            ),
-          for (final (i, issue) in recState.draftIssues.indexed)
-            ListTile(
-              leading: Icon(Icons.warning_amber, color: cs.error),
-              title: Text('异常草稿 ${i + 1}'),
-              subtitle: Text(issue.description),
-              trailing: TextButton(
-                onPressed: () => _confirmDiscard(
-                  '放弃异常草稿 ${i + 1}？',
-                  () => ref
+          const SizedBox(height: 12),
+        ],
+        // 房间 / 施工阶段筛选（墙面不占用顶层筛选位，直接走搜索框检索）
+        if (rooms.isNotEmpty || stages.isNotEmpty) ...[
+          HorizontalTagBar(
+            children: [
+              for (final r in rooms)
+                FilterChip(
+                  key: ValueKey('room:$r'),
+                  label: Text(r, softWrap: false, maxLines: 1),
+                  selected: recState.filterRoom == r,
+                  showCheckmark: false,
+                  onSelected: (_) => ref
                       .read(recordControllerProvider.notifier)
-                      .discardDraftIssue(issue),
+                      .setFilterRoom(recState.filterRoom == r ? null : r),
                 ),
-                child: const Text('放弃'),
-              ),
+              for (final s in stages)
+                FilterChip(
+                  key: ValueKey('stage:$s'),
+                  label: Text(s, softWrap: false, maxLines: 1),
+                  selected: recState.filterStage == s,
+                  showCheckmark: false,
+                  onSelected: (_) => ref
+                      .read(recordControllerProvider.notifier)
+                      .setFilterStage(recState.filterStage == s ? null : s),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+        // 按记录人筛选（只有多于 1 位成员时才显示，避免单人冗余）
+        if (widget.members.length > 1) ...[
+          HorizontalTagSelector<String?>(
+            items: [
+              const TagItem<String?>(null, '全部成员'),
+              for (final m in widget.members)
+                TagItem<String?>(m.userId, m.name),
+            ],
+            selected: recState.filterAuthorId,
+            deselectable: true,
+            onSelected: (v) =>
+                ref.read(recordControllerProvider.notifier).setFilterAuthor(v),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (recState.draftError != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(recState.draftError!),
+            trailing: TextButton(
+              onPressed: () =>
+                  ref.read(recordControllerProvider.notifier).restoreDrafts(),
+              child: const Text('重试'),
             ),
-          if (recState.errorMessage != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Card.outlined(
-                child: ListTile(
-                  leading: Icon(Icons.cloud_off_outlined, color: cs.error),
-                  title: Text(recState.errorMessage!),
-                  trailing: TextButton(
-                    onPressed: () =>
-                        ref.read(recordControllerProvider.notifier).refresh(),
-                    child: const Text('重试'),
-                  ),
+          ),
+        for (final (i, issue) in recState.draftIssues.indexed)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.warning_amber, color: cs.error),
+            title: Text('异常草稿 ${i + 1}'),
+            subtitle: Text(issue.description),
+            trailing: TextButton(
+              onPressed: () => _confirmDiscard(
+                '放弃异常草稿 ${i + 1}？',
+                () => ref
+                    .read(recordControllerProvider.notifier)
+                    .discardDraftIssue(issue),
+              ),
+              child: const Text('放弃'),
+            ),
+          ),
+        if (recState.errorMessage != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Card.outlined(
+              margin: EdgeInsets.zero,
+              child: ListTile(
+                leading: Icon(Icons.cloud_off_outlined, color: cs.error),
+                title: Text(recState.errorMessage!),
+                trailing: TextButton(
+                  onPressed: () =>
+                      ref.read(recordControllerProvider.notifier).refresh(),
+                  child: const Text('重试'),
                 ),
               ),
             ),
-          // 断网未同步记录（显式标明未同步，支持单条或一键全部重发）
-          if (pending.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    '本机暂存 ${pending.length} 条待发记录',
-                    style: tt.labelLarge?.copyWith(color: cs.error),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final res = await ref
-                          .read(recordControllerProvider.notifier)
-                          .retryAllPendingDrafts();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              '重发完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条',
-                            ),
-                          ),
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.sync, size: 18),
-                    label: const Text('全部重发'),
-                  ),
-                ],
-              ),
-            ),
-          for (final draft in pending)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Card.outlined(
-                color: cs.errorContainer.withValues(alpha: 0.35),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.cloud_off_outlined,
-                            size: 18,
-                            color: cs.error,
-                          ),
-                          Text(
-                            '暂未发出 · 保存在本机',
-                            style: tt.labelLarge?.copyWith(color: cs.error),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      if (draft.content.isNotEmpty)
-                        Text(draft.content, style: tt.bodyMedium),
-                      if (draft.attachmentCount > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            '包含 ${draft.attachmentCount} 个待发附件',
-                            style: tt.bodySmall,
+          ),
+        // 断网未同步记录（显式标明未同步，支持单条或一键全部重发）
+        if (pending.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '本机暂存 ${pending.length} 条待发记录',
+                  style: tt.labelLarge?.copyWith(color: cs.error),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    final res = await ref
+                        .read(recordControllerProvider.notifier)
+                        .retryAllPendingDrafts();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            '重发完成：成功 ${res.succeeded} 条，失败 ${res.failed} 条',
                           ),
                         ),
-                      const SizedBox(height: 6),
-                      Text(
-                        draft.errorMessage,
-                        style: tt.bodySmall?.copyWith(color: cs.error),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.sync, size: 18),
+                  label: const Text('全部重发'),
+                ),
+              ],
+            ),
+          ),
+        for (final draft in pending)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Card.filled(
+              margin: EdgeInsets.zero,
+              color: cs.errorContainer.withValues(alpha: 0.4),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.cloud_off_outlined,
+                          size: 18,
+                          color: cs.error,
+                        ),
+                        Text(
+                          '暂未发出 · 保存在本机',
+                          style: tt.labelLarge?.copyWith(color: cs.error),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (draft.content.isNotEmpty)
+                      Text(draft.content, style: tt.bodyMedium),
+                    if (draft.attachmentCount > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          '包含 ${draft.attachmentCount} 个待发附件',
+                          style: tt.bodySmall,
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: draft.isRetrying
-                                ? null
-                                : () async {
-                                    final err = await ref
-                                        .read(recordControllerProvider.notifier)
-                                        .retryPendingDraft(draft.clientOpId);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            err == null ? '已发送成功' : '重发失败：$err',
-                                          ),
+                    const SizedBox(height: 6),
+                    Text(
+                      draft.errorMessage,
+                      style: tt.bodySmall?.copyWith(color: cs.error),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: draft.isRetrying
+                              ? null
+                              : () async {
+                                  final err = await ref
+                                      .read(recordControllerProvider.notifier)
+                                      .retryPendingDraft(draft.clientOpId);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          err == null ? '已发送成功' : '重发失败：$err',
                                         ),
-                                      );
-                                    }
-                                  },
-                            icon: const Icon(Icons.refresh),
-                            label: Text(draft.isRetrying ? '正在重发...' : '重新发送'),
-                          ),
-                          TextButton(
-                            onPressed: draft.isRetrying
-                                ? null
-                                : () => _confirmDiscard(
-                                    '放弃这条待发记录？',
-                                    () => ref
-                                        .read(recordControllerProvider.notifier)
-                                        .discardPendingDraft(draft.clientOpId),
-                                  ),
-                            child: const Text('放弃'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                                      ),
+                                    );
+                                  }
+                                },
+                          icon: const Icon(Icons.refresh),
+                          label: Text(draft.isRetrying ? '正在重发...' : '重新发送'),
+                        ),
+                        TextButton(
+                          onPressed: draft.isRetrying
+                              ? null
+                              : () => _confirmDiscard(
+                                  '放弃这条待发记录？',
+                                  () => ref
+                                      .read(recordControllerProvider.notifier)
+                                      .discardPendingDraft(draft.clientOpId),
+                                ),
+                          child: const Text('放弃'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
-          if (recState.isLoading && visible.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (visible.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 48),
+          ),
+        if (recState.isLoading && visible.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 32),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (visible.isEmpty)
+          Card.outlined(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(20),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.photo_camera_back_outlined,
-                    size: 48,
-                    color: cs.onSurfaceVariant,
-                  ),
-                  const SizedBox(height: 12),
                   Text(
                     recState.hasActiveFilters ? '没有符合条件的记录' : '还没有现场记录',
-                    style: tt.titleMedium,
+                    style: tt.titleSmall,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text(
                     recState.hasActiveFilters
                         ? '调整或清除筛选条件后再试。'
                         : (widget.canWrite ? '点右下角「随手拍」记录现场。' : '暂无可查看的现场记录。'),
                     style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
-                    textAlign: TextAlign.center,
                   ),
                   if (recState.hasActiveFilters) ...[
                     const SizedBox(height: 8),
@@ -462,30 +456,62 @@ class _RecordTimelineListState extends ConsumerState<_RecordTimelineList> {
                   ],
                 ],
               ),
-            )
-          else
-            for (final rec in visible)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: RecordSummaryCard(
-                  record: rec,
-                  selected:
-                      widget.isMasterDetail &&
-                      recState.selectedRecord?.id == rec.id,
-                  onTap: () {
-                    ref
-                        .read(recordControllerProvider.notifier)
-                        .selectRecord(rec.id);
-                    if (!widget.isMasterDetail) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => RecordDetailPage(recordId: rec.id),
-                        ),
-                      );
-                    }
-                  },
-                ),
+            ),
+          )
+        else
+          for (final rec in visible)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: RecordSummaryCard(
+                record: rec,
+                selected:
+                    widget.isMasterDetail &&
+                    recState.selectedRecord?.id == rec.id,
+                onTap: () {
+                  ref
+                      .read(recordControllerProvider.notifier)
+                      .selectRecord(rec.id);
+                  if (!widget.isMasterDetail) {
+                    Navigator.of(context, rootNavigator: true).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RecordDetailPage(recordId: rec.id),
+                      ),
+                    );
+                  }
+                },
               ),
+            ),
+      ],
+    );
+  }
+}
+
+class _RecordTimelineList extends ConsumerWidget {
+  const _RecordTimelineList({
+    required this.recState,
+    required this.members,
+    required this.isMasterDetail,
+    required this.canWrite,
+  });
+
+  final RecordListState recState;
+  final List<ProjectMember> members;
+  final bool isMasterDetail;
+  final bool canWrite;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return RefreshIndicator(
+      onRefresh: () => ref.read(recordControllerProvider.notifier).refresh(),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        children: [
+          RecordTimelineSection(
+            recState: recState,
+            members: members,
+            isMasterDetail: isMasterDetail,
+            canWrite: canWrite,
+          ),
         ],
       ),
     );
@@ -515,60 +541,39 @@ class RecordSummaryCard extends ConsumerWidget {
         .where((a) => a.isImage)
         .take(3)
         .toList();
+    final locationParts = [
+      if (record.roomName.isNotEmpty) record.roomName,
+      if (record.wallLabel.isNotEmpty) record.wallLabel,
+      if (record.stageName.isNotEmpty) record.stageName,
+    ];
+    final metaParts = [
+      if (record.authorName.isNotEmpty) record.authorName,
+      formatLocalDateTime(record.created),
+      if (record.visibility == 'shared') '共享',
+    ];
+    final muted = tt.bodySmall?.copyWith(color: cs.onSurfaceVariant);
 
     return Card.outlined(
-      color: selected ? cs.secondaryContainer.withValues(alpha: 0.45) : null,
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: selected ? cs.secondaryContainer.withValues(alpha: 0.4) : null,
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(record.authorName, style: tt.labelLarge),
-                  Text(
-                    formatLocalDateTime(record.created),
-                    style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                  ),
-                  if (record.roomName.isNotEmpty)
-                    Text(
-                      '· ${record.roomName}',
-                      style: tt.bodySmall?.copyWith(color: cs.primary),
-                    ),
-                  if (record.wallLabel.isNotEmpty)
-                    Text(
-                      '· ${record.wallLabel}',
-                      style: tt.bodySmall?.copyWith(color: cs.primary),
-                    ),
-                  if (record.stageName.isNotEmpty)
-                    Text(
-                      '· ${record.stageName}',
-                      style: tt.bodySmall?.copyWith(color: cs.tertiary),
-                    ),
-                  if (record.visibility == 'shared')
-                    Text(
-                      '· 共享',
-                      style: tt.bodySmall?.copyWith(color: cs.secondary),
-                    ),
-                ],
-              ),
-              if (record.content.isNotEmpty) ...[
-                const SizedBox(height: 8),
+              // 主角置顶：先看内容与照片
+              if (record.content.isNotEmpty)
                 Text(
                   record.content,
-                  maxLines: 4,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: tt.bodyLarge,
                 ),
-              ],
               if (imageAtts.isNotEmpty) ...[
-                const SizedBox(height: 10),
+                if (record.content.isNotEmpty) const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -594,12 +599,17 @@ class RecordSummaryCard extends ConsumerWidget {
                   ],
                 ),
               ] else if (record.attachments.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '附件 ${record.attachments.length} 个',
-                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                ),
+                if (record.content.isNotEmpty) const SizedBox(height: 8),
+                Text('附件 ${record.attachments.length} 个', style: muted),
               ],
+              // 次要信息沉底：统一淡色，不抢戏不乱上多色
+              const SizedBox(height: 10),
+              Text(
+                [...locationParts, ...metaParts].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: muted,
+              ),
             ],
           ),
         ),

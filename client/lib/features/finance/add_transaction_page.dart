@@ -2,8 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:renojot/core/errors/app_error.dart';
 import 'package:renojot/core/format/money_format.dart';
+import 'package:renojot/core/format/time_format.dart';
 import 'package:renojot/core/widgets/app_form_page.dart';
-import 'package:renojot/core/widgets/horizontal_tag_selector.dart';
+import 'package:renojot/data/models/m2_models.dart';
 import 'package:renojot/features/finance/finance_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:uuid/uuid.dart';
@@ -15,7 +16,7 @@ Future<bool?> openAddTransactionPage(
   String initialContractId = '',
   String initialCategory = '',
 }) {
-  return Navigator.of(context).push<bool>(
+  return Navigator.of(context, rootNavigator: true).push<bool>(
     MaterialPageRoute(
       builder: (_) => AddTransactionPage(
         initialItemId: initialItemId,
@@ -26,20 +27,39 @@ Future<bool?> openAddTransactionPage(
   );
 }
 
+Future<bool?> openEditTransactionPage(
+  BuildContext context,
+  LedgerTransaction transaction,
+) {
+  return Navigator.of(context, rootNavigator: true).push<bool>(
+    MaterialPageRoute(
+      builder: (_) => AddTransactionPage(transaction: transaction),
+    ),
+  );
+}
+
 class AddTransactionPage extends ConsumerStatefulWidget {
   const AddTransactionPage({
     super.key,
     this.initialItemId = '',
     this.initialContractId = '',
     this.initialCategory = '',
+    this.transaction,
   });
 
   final String initialItemId;
   final String initialContractId;
   final String initialCategory;
+  final LedgerTransaction? transaction;
 
   @override
   ConsumerState<AddTransactionPage> createState() => _AddTransactionPageState();
+}
+
+String _yuanInputFromCents(int cents) {
+  final yuan = cents ~/ 100;
+  final fen = (cents % 100).toString().padLeft(2, '0');
+  return '$yuan.$fen';
 }
 
 class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
@@ -54,22 +74,46 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
   String _refundKind = 'price_drop';
   String _refundStatus = 'settled';
   bool _adjustItemTotal = true;
+  bool _wasReversed = false;
   String _selectedItemId = '';
   String _selectedContractId = '';
   String _selectedOriginalTxId = '';
+  late DateTime _occurredAt;
   bool _submitting = false;
   String? _error;
+
+  bool get _isEditing => widget.transaction != null;
 
   @override
   void initState() {
     super.initState();
     _clientOpId = _uuid.v4();
-    _selectedItemId = widget.initialItemId;
-    _selectedContractId = widget.initialContractId;
-    if (_selectedContractId.isNotEmpty) {
-      _paymentStage = 'milestone';
+    final tx = widget.transaction;
+    if (tx != null) {
+      _amountController.text = _yuanInputFromCents(tx.amountCents);
+      _categoryController.text = tx.category;
+      _noteController.text = tx.note;
+      _txType = tx.txType == 'refund' ? 'refund' : 'expense';
+      _paymentStage = tx.paymentStage.isNotEmpty ? tx.paymentStage : 'full';
+      _refundKind = tx.refundKind.isNotEmpty ? tx.refundKind : 'price_drop';
+      _refundStatus = tx.status == 'pending_refund'
+          ? 'pending_refund'
+          : 'settled';
+      _adjustItemTotal = !tx.keepItemPrice;
+      _wasReversed = tx.isReversed;
+      _selectedItemId = tx.itemId;
+      _selectedContractId = tx.contractId;
+      _selectedOriginalTxId = tx.originalTransactionId;
+      _occurredAt = parseLocalDateTime(tx.occurredAt) ?? DateTime.now();
+    } else {
+      _selectedItemId = widget.initialItemId;
+      _selectedContractId = widget.initialContractId;
+      if (_selectedContractId.isNotEmpty) {
+        _paymentStage = 'milestone';
+      }
+      _categoryController.text = widget.initialCategory;
+      _occurredAt = DateTime.now();
     }
-    _categoryController.text = widget.initialCategory;
   }
 
   @override
@@ -78,6 +122,30 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
     _categoryController.dispose();
     _noteController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickOccurredAt() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _occurredAt,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_occurredAt),
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _occurredAt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+    });
   }
 
   Future<void> _submit() async {
@@ -92,7 +160,11 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
           .contracts
           .where((c) => c.id == _selectedContractId)
           .firstOrNull;
-      if (selected != null && selected.isCancelled) {
+      final keepsExistingContract =
+          _isEditing &&
+          widget.transaction!.txType == 'expense' &&
+          widget.transaction!.contractId == _selectedContractId;
+      if (selected != null && selected.isCancelled && !keepsExistingContract) {
         setState(() => _error = '合同已作废，不能再记付款');
         return;
       }
@@ -106,28 +178,54 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
       _submitting = true;
       _error = null;
     });
+    final status = _wasReversed
+        ? 'reversed'
+        : (_txType == 'refund' ? _refundStatus : 'settled');
     try {
-      await ref
-          .read(financeControllerProvider.notifier)
-          .recordTransaction(
-            itemId: _selectedItemId,
-            contractId: _selectedContractId,
-            category: _categoryController.text.trim(),
-            txType: _txType,
-            paymentStage: _paymentStage,
-            amountCents: cents,
-            status: _txType == 'refund' ? _refundStatus : 'settled',
-            refundKind: _txType == 'refund' ? _refundKind : '',
-            originalTransactionId: _txType == 'refund'
-                ? _selectedOriginalTxId
-                : '',
-            adjustItemConfirmedTotal:
-                _txType == 'refund' &&
-                _refundKind == 'price_drop' &&
-                _adjustItemTotal,
-            note: _noteController.text.trim(),
-            clientOpId: _clientOpId,
-          );
+      final notifier = ref.read(financeControllerProvider.notifier);
+      if (_isEditing) {
+        await notifier.updateTransaction(
+          transactionId: widget.transaction!.id,
+          itemId: _selectedItemId,
+          contractId: _selectedContractId,
+          category: _categoryController.text.trim(),
+          txType: _txType,
+          paymentStage: _paymentStage,
+          amountCents: cents,
+          status: status,
+          refundKind: _txType == 'refund' ? _refundKind : '',
+          originalTransactionId: _txType == 'refund'
+              ? _selectedOriginalTxId
+              : '',
+          adjustItemConfirmedTotal:
+              _txType == 'refund' &&
+              _refundKind == 'price_drop' &&
+              _adjustItemTotal,
+          occurredAt: _occurredAt.toUtc().toIso8601String(),
+          note: _noteController.text.trim(),
+        );
+      } else {
+        await notifier.recordTransaction(
+          itemId: _selectedItemId,
+          contractId: _selectedContractId,
+          category: _categoryController.text.trim(),
+          txType: _txType,
+          paymentStage: _paymentStage,
+          amountCents: cents,
+          status: status,
+          refundKind: _txType == 'refund' ? _refundKind : '',
+          originalTransactionId: _txType == 'refund'
+              ? _selectedOriginalTxId
+              : '',
+          adjustItemConfirmedTotal:
+              _txType == 'refund' &&
+              _refundKind == 'price_drop' &&
+              _adjustItemTotal,
+          occurredAt: _occurredAt.toUtc().toIso8601String(),
+          note: _noteController.text.trim(),
+          clientOpId: _clientOpId,
+        );
+      }
       await ref.read(itemControllerProvider.notifier).refresh(silent: true);
       if (mounted) Navigator.of(context).pop(true);
     } on AppError catch (e) {
@@ -143,34 +241,70 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
     final finState = ref.read(financeControllerProvider);
     final contracts = finState.contracts;
     final contractOptions = _txType == 'expense'
-        ? contracts.where((c) => !c.isCancelled).toList(growable: false)
+        ? contracts
+              .where(
+                (c) =>
+                    !c.isCancelled ||
+                    (_isEditing &&
+                        c.id == widget.transaction!.contractId &&
+                        _selectedContractId == c.id),
+              )
+              .toList(growable: false)
         : contracts;
     final allTxs = finState.transactions;
+    final hasInitialLink =
+        !_isEditing &&
+        (_selectedItemId.isNotEmpty || _selectedContractId.isNotEmpty);
     final refundableTxs = allTxs
         .where(
           (t) =>
               !t.isRefund &&
-              !t.isReversed &&
-              (_selectedItemId.isEmpty || t.itemId == _selectedItemId) &&
-              (_selectedContractId.isEmpty ||
-                  t.contractId == _selectedContractId),
+              (t.id == _selectedOriginalTxId ||
+                  (!t.isReversed &&
+                      (!hasInitialLink ||
+                          (_selectedItemId.isNotEmpty &&
+                              t.itemId == _selectedItemId) ||
+                          (_selectedContractId.isNotEmpty &&
+                              t.contractId == _selectedContractId)))),
         )
         .toList(growable: false);
 
+    final linkedSummary = _selectedContractId.isNotEmpty
+        ? (contracts
+                  .where((c) => c.id == _selectedContractId)
+                  .firstOrNull
+                  ?.title ??
+              '')
+        : _selectedItemId.isNotEmpty
+        ? (items.where((i) => i.id == _selectedItemId).firstOrNull?.name ?? '')
+        : '';
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
     return AppFormPage(
-      title: '记一笔',
+      title: _isEditing ? '编辑流水' : '记一笔',
       error: _error,
-      submitLabel: '保存',
+      submitLabel: _isEditing ? '保存修改' : '保存',
       submitting: _submitting,
       onSubmit: _submit,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          HorizontalTagSelector<String>(
-            items: const [TagItem('expense', '支出'), TagItem('refund', '退款')],
-            selected: _txType,
-            onSelected: (v) {
-              final next = v ?? 'expense';
+          if (_wasReversed) ...[
+            Text(
+              '该流水已冲正，保存修改后仍保留冲正状态，不计入账本。',
+              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+          ],
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'expense', label: Text('支出')),
+              ButtonSegment(value: 'refund', label: Text('退款')),
+            ],
+            selected: {_txType},
+            onSelectionChanged: (s) {
+              final next = s.first;
               setState(() {
                 _txType = next;
                 if (next == 'expense') {
@@ -186,97 +320,39 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
               });
             },
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           TextField(
             controller: _amountController,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '金额（元）',
-              hintText: '例如：500 或 4500.00',
+            autofocus: !_isEditing,
+            style: Theme.of(context).textTheme.headlineMedium,
+            decoration: InputDecoration(
+              label: requiredLabel(context, '金额'),
               prefixText: '¥ ',
-              border: OutlineInputBorder(),
+              hintText: '0.00',
             ),
           ),
-          const SizedBox(height: 12),
-          if (contractOptions.isNotEmpty) ...[
-            DropdownButtonFormField<String>(
-              initialValue:
-                  contractOptions.any((c) => c.id == _selectedContractId)
-                  ? _selectedContractId
-                  : '',
-              isExpanded: true,
+          const SizedBox(height: 14),
+          InkWell(
+            borderRadius: BorderRadius.circular(4),
+            onTap: _submitting ? null : _pickOccurredAt,
+            child: InputDecorator(
               decoration: const InputDecoration(
-                labelText: '关联装修合同（可选）',
-                border: OutlineInputBorder(),
+                labelText: '日期时间',
+                suffixIcon: Icon(Icons.event_outlined),
               ),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('不关联合同')),
-                for (final c in contractOptions)
-                  DropdownMenuItem(
-                    value: c.id,
-                    child: Text(c.isCancelled ? '${c.title}（已作废）' : c.title),
-                  ),
-              ],
-              onChanged: (v) {
-                setState(() {
-                  _selectedContractId = v ?? '';
-                  if (_selectedContractId.isNotEmpty) {
-                    _selectedItemId = '';
-                    final matched = contracts
-                        .where((c) => c.id == _selectedContractId)
-                        .firstOrNull;
-                    if (matched != null && matched.category.isNotEmpty) {
-                      _categoryController.text = matched.category;
-                    }
-                  }
-                  _selectedOriginalTxId = '';
-                });
-              },
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (items.isNotEmpty && _selectedContractId.isEmpty) ...[
-            DropdownButtonFormField<String>(
-              initialValue: items.any((i) => i.id == _selectedItemId)
-                  ? _selectedItemId
-                  : '',
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '关联采购物品（可选）',
-                border: OutlineInputBorder(),
+              child: Text(
+                formatLocalDateTimeFull(_occurredAt.toUtc().toIso8601String()),
+                style: tt.bodyLarge,
               ),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('不关联具体物品')),
-                for (final it in items)
-                  DropdownMenuItem(value: it.id, child: Text(it.name)),
-              ],
-              onChanged: (v) {
-                setState(() {
-                  _selectedItemId = v ?? '';
-                  if (_selectedItemId.isNotEmpty) {
-                    _selectedContractId = '';
-                  }
-                  final matched = items
-                      .where((i) => i.id == _selectedItemId)
-                      .firstOrNull;
-                  if (matched != null && matched.category.isNotEmpty) {
-                    _categoryController.text = matched.category;
-                  }
-                  _selectedOriginalTxId = '';
-                });
-              },
             ),
-            const SizedBox(height: 12),
-          ],
+          ),
+          const SizedBox(height: 14),
           if (_txType == 'expense') ...[
             DropdownButtonFormField<String>(
               initialValue: _paymentStage,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '付款类型',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '付款类型'),
               items: const [
                 DropdownMenuItem(value: 'full', child: Text('全款')),
                 DropdownMenuItem(value: 'deposit', child: Text('定金')),
@@ -296,10 +372,7 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                   ? _selectedOriginalTxId
                   : '',
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '对应原付款记录（必选）',
-                border: OutlineInputBorder(),
-              ),
+              decoration: InputDecoration(label: requiredLabel(context, '原付款')),
               items: [
                 const DropdownMenuItem(value: '', child: Text('请选择原付款')),
                 for (final tx in refundableTxs)
@@ -310,16 +383,26 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
                     ),
                   ),
               ],
-              onChanged: (v) => setState(() => _selectedOriginalTxId = v ?? ''),
+              onChanged: (v) {
+                final orig = allTxs.where((t) => t.id == v).firstOrNull;
+                setState(() {
+                  _selectedOriginalTxId = v ?? '';
+                  if (orig != null) {
+                    _selectedItemId = orig.itemId;
+                    _selectedContractId = orig.contractId;
+                    if (_categoryController.text.trim().isEmpty &&
+                        orig.category.isNotEmpty) {
+                      _categoryController.text = orig.category;
+                    }
+                  }
+                });
+              },
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _refundKind,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '退款原因',
-                border: OutlineInputBorder(),
-              ),
+              decoration: const InputDecoration(labelText: '退款原因'),
               items: const [
                 DropdownMenuItem(value: 'price_drop', child: Text('降价退差')),
                 DropdownMenuItem(value: 'rebuy', child: Text('退货重买')),
@@ -330,48 +413,128 @@ class _AddTransactionPageState extends ConsumerState<AddTransactionPage> {
               },
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _refundStatus,
-              isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: '到账状态',
-                border: OutlineInputBorder(),
+            if (_wasReversed)
+              Text(
+                '已冲正，到账状态不可修改。',
+                style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              )
+            else
+              DropdownButtonFormField<String>(
+                initialValue: _refundStatus,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '到账状态'),
+                items: const [
+                  DropdownMenuItem(value: 'settled', child: Text('已到账')),
+                  DropdownMenuItem(
+                    value: 'pending_refund',
+                    child: Text('待退（到账后扣减）'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _refundStatus = v);
+                },
               ),
-              items: const [
-                DropdownMenuItem(value: 'settled', child: Text('已到账')),
-                DropdownMenuItem(
-                  value: 'pending_refund',
-                  child: Text('待退（到账后再扣减）'),
-                ),
-              ],
-              onChanged: (v) {
-                if (v != null) setState(() => _refundStatus = v);
-              },
-            ),
-            if (_refundKind == 'price_drop')
+            if (_refundKind == 'price_drop') ...[
+              const SizedBox(height: 8),
               CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 value: _adjustItemTotal,
                 onChanged: (v) => setState(() => _adjustItemTotal = v ?? true),
                 title: const Text('到账后调低物品成交总价'),
               ),
+            ],
           ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: _categoryController,
-            decoration: const InputDecoration(
-              labelText: '分类（选填）',
-              hintText: '例如：装修合同、家电、家具',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _noteController,
-            decoration: const InputDecoration(
-              labelText: '备注（选填）',
-              hintText: '例如：水电验收分期款、门店刷卡定金',
-              border: OutlineInputBorder(),
+          const SizedBox(height: 8),
+          OptionalFormSection(
+            title: '关联与备注',
+            summary: linkedSummary,
+            initiallyExpanded: hasInitialLink || _isEditing,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_txType == 'expense' && contractOptions.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue:
+                        contractOptions.any((c) => c.id == _selectedContractId)
+                        ? _selectedContractId
+                        : '',
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '关联合同'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('不关联合同')),
+                      for (final c in contractOptions)
+                        DropdownMenuItem(
+                          value: c.id,
+                          child: Text(
+                            c.isCancelled ? '${c.title}（已作废）' : c.title,
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _selectedContractId = v ?? '';
+                        if (_selectedContractId.isNotEmpty) {
+                          _selectedItemId = '';
+                          final matched = contracts
+                              .where((c) => c.id == _selectedContractId)
+                              .firstOrNull;
+                          if (matched != null && matched.category.isNotEmpty) {
+                            _categoryController.text = matched.category;
+                          }
+                        }
+                        _selectedOriginalTxId = '';
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (_txType == 'expense' &&
+                    items.isNotEmpty &&
+                    _selectedContractId.isEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: items.any((i) => i.id == _selectedItemId)
+                        ? _selectedItemId
+                        : '',
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '关联物品'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('不关联物品')),
+                      for (final it in items)
+                        DropdownMenuItem(value: it.id, child: Text(it.name)),
+                    ],
+                    onChanged: (v) {
+                      setState(() {
+                        _selectedItemId = v ?? '';
+                        if (_selectedItemId.isNotEmpty) {
+                          _selectedContractId = '';
+                        }
+                        final matched = items
+                            .where((i) => i.id == _selectedItemId)
+                            .firstOrNull;
+                        if (matched != null && matched.category.isNotEmpty) {
+                          _categoryController.text = matched.category;
+                        }
+                        _selectedOriginalTxId = '';
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextField(
+                  controller: _categoryController,
+                  decoration: const InputDecoration(labelText: '分类'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _noteController,
+                  maxLines: 3,
+                  minLines: 1,
+                  decoration: const InputDecoration(labelText: '备注'),
+                ),
+              ],
             ),
           ),
         ],

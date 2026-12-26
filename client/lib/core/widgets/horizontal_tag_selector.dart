@@ -41,15 +41,19 @@ class HorizontalTagSelector<T> extends StatelessWidget {
 
   Widget _buildChip(TagItem<T> item) {
     final isSelected = selected == item.value;
+    final key = ValueKey<String>('tag:${item.value ?? '__all__'}');
+    final label = Text(item.label, softWrap: false, maxLines: 1);
     final Widget chip = deselectable
         ? FilterChip(
-            label: Text(item.label),
+            key: key,
+            label: label,
             selected: isSelected,
             showCheckmark: false,
             onSelected: (_) => onSelected(isSelected ? null : item.value),
           )
         : ChoiceChip(
-            label: Text(item.label),
+            key: key,
+            label: label,
             selected: isSelected,
             showCheckmark: false,
             onSelected: (_) => onSelected(item.value),
@@ -67,16 +71,19 @@ class HorizontalTagBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            children[i],
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              children[i],
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

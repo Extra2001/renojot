@@ -9,6 +9,7 @@ import 'package:renojot/features/auth/auth_controller.dart';
 import 'package:renojot/features/items/item_controller.dart';
 import 'package:renojot/features/projects/project_controller.dart';
 import 'package:renojot/features/records/record_controller.dart';
+import 'package:renojot/features/site/site_controller.dart';
 
 class RecordDetailPage extends ConsumerWidget {
   const RecordDetailPage({super.key, required this.recordId});
@@ -156,58 +157,71 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     final roomCtrl = TextEditingController(text: widget.record.roomName);
     final wallCtrl = TextEditingController(text: widget.record.wallLabel);
     final stageCtrl = TextEditingController(text: widget.record.stageName);
+    final stages = ref.read(siteControllerProvider).stages;
+    final stageNames = [for (final s in stages) s.name];
+    var selectedStage = widget.record.stageName.trim();
+    if (selectedStage.isNotEmpty && !stageNames.contains(selectedStage)) {
+      stageNames.add(selectedStage);
+    }
+
     final saved =
         await showAppSheet<
           ({String roomName, String wallLabel, String stageName})
         >(
           context: context,
-          builder: (ctx) => AppSheetBody(
-            title: '编辑房间、墙面与阶段',
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop((
-                  roomName: roomCtrl.text.trim(),
-                  wallLabel: wallCtrl.text.trim(),
-                  stageName: stageCtrl.text.trim(),
-                )),
-                child: const Text('保存'),
-              ),
-            ],
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: roomCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: '房间（选填）',
-                    hintText: '例如：餐厅、主卧',
-                    border: OutlineInputBorder(),
-                  ),
+          builder: (ctx) => StatefulBuilder(
+            builder: (ctx, setSheetState) => AppSheetBody(
+              title: '编辑房间、墙面与阶段',
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('取消'),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: wallCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '墙面（选填）',
-                    hintText: '例如：北墙、电视墙',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: stageCtrl,
-                  decoration: const InputDecoration(
-                    labelText: '施工阶段（选填）',
-                    hintText: '例如：水电、防水、定制',
-                    border: OutlineInputBorder(),
-                  ),
+                FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop((
+                    roomName: roomCtrl.text.trim(),
+                    wallLabel: wallCtrl.text.trim(),
+                    stageName: stageNames.isNotEmpty
+                        ? selectedStage
+                        : stageCtrl.text.trim(),
+                  )),
+                  child: const Text('保存'),
                 ),
               ],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: roomCtrl,
+                    autofocus: true,
+                    decoration: const InputDecoration(labelText: '房间'),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: wallCtrl,
+                    decoration: const InputDecoration(labelText: '墙面'),
+                  ),
+                  const SizedBox(height: 16),
+                  if (stageNames.isNotEmpty)
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedStage,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: '施工阶段'),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('不限阶段')),
+                        for (final name in stageNames)
+                          DropdownMenuItem(value: name, child: Text(name)),
+                      ],
+                      onChanged: (v) =>
+                          setSheetState(() => selectedStage = v ?? ''),
+                    )
+                  else
+                    TextField(
+                      controller: stageCtrl,
+                      decoration: const InputDecoration(labelText: '施工阶段'),
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -520,7 +534,7 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
   }
 
   void _openOriginalImage(RecordAttachment att, String originalUrl) {
-    Navigator.of(context).push(
+    Navigator.of(context, rootNavigator: true).push(
       MaterialPageRoute<void>(
         builder: (ctx) => Scaffold(
           appBar: AppBar(
@@ -565,33 +579,39 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
     final tt = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
 
+    final metaLine = [
+      record.authorName,
+      formatLocalDateTime(record.created),
+      if (record.visibility == 'shared') '共享可见' else '仅家庭可见',
+    ].join(' · ');
+    final locationParts = [
+      if (record.roomName.isNotEmpty) record.roomName,
+      if (record.wallLabel.isNotEmpty) record.wallLabel,
+      if (record.stageName.isNotEmpty) record.stageName,
+    ];
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Chip(
-              avatar: const Icon(Icons.person_outline, size: 16),
-              label: Text(record.authorName),
-            ),
-            Text(
-              formatLocalDateTime(record.created),
-              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-            ),
-            if (record.roomName.isNotEmpty)
-              Chip(label: Text('房间：${record.roomName}')),
-            if (record.wallLabel.isNotEmpty)
-              Chip(label: Text('墙面：${record.wallLabel}')),
-            if (record.stageName.isNotEmpty)
-              Chip(label: Text('阶段：${record.stageName}')),
-            Chip(
-              label: Text(record.visibility == 'shared' ? '施工方与访客可见' : '仅家庭可见'),
-            ),
-          ],
+        Text(
+          metaLine,
+          style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
+        if (locationParts.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Icon(Icons.place_outlined, size: 15, color: cs.onSurfaceVariant),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  locationParts.join(' · '),
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         if (record.content.isNotEmpty)
           SelectableText(record.content, style: tt.bodyLarge)
@@ -676,10 +696,7 @@ class _RecordDetailViewState extends ConsumerState<RecordDetailView> {
             controller: _noteController,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(
-              hintText: '补充尺寸、施工说明或确认结论...',
-              border: OutlineInputBorder(),
-            ),
+            decoration: const InputDecoration(hintText: '补充说明...'),
           ),
           if (_error != null) ...[
             const SizedBox(height: 8),

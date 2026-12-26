@@ -74,8 +74,8 @@ class _AppShellState extends ConsumerState<AppShell>
         ) ??
         true;
 
-    // 家庭成员：首页(0) / 物品(1) / 记录(2) / 账本(3) / 我的(4)
-    // 外部协作者与访客：仅 首页(0) / 记录(2) / 我的(4)，绝不显示家庭财务与采购入口
+    // 家庭成员：首页(0) / 物品(1) / 施工(2) / 账本(3) / 我的(4)
+    // 外部协作者与访客：仅 首页(0) / 施工(2) / 我的(4)，绝不显示家庭财务与采购入口
     final branchIndices = isFamily ? const [0, 1, 2, 3, 4] : const [0, 2, 4];
     final currentBranch = widget.navigationShell.currentIndex;
     var selectedVisible = branchIndices.indexOf(currentBranch);
@@ -96,9 +96,9 @@ class _AppShellState extends ConsumerState<AppShell>
           label: Text('物品'),
         ),
       const NavigationRailDestination(
-        icon: Icon(Icons.photo_library_outlined),
-        selectedIcon: Icon(Icons.photo_library),
-        label: Text('记录'),
+        icon: Icon(Icons.construction_outlined),
+        selectedIcon: Icon(Icons.construction),
+        label: Text('施工'),
       ),
       if (isFamily)
         const NavigationRailDestination(
@@ -126,9 +126,9 @@ class _AppShellState extends ConsumerState<AppShell>
           label: '物品',
         ),
       const NavigationDestination(
-        icon: Icon(Icons.photo_library_outlined),
-        selectedIcon: Icon(Icons.photo_library),
-        label: '记录',
+        icon: Icon(Icons.construction_outlined),
+        selectedIcon: Icon(Icons.construction),
+        label: '施工',
       ),
       if (isFamily)
         const NavigationDestination(

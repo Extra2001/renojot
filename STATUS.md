@@ -2,7 +2,16 @@
 
 ## 当前阶段
 
-- **当前版本**：客户端 `v1.4.1`（生产已部署）、服务端 `0.9.0-m9`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
+- **当前版本**：客户端 `v1.4.2`（生产已部署）、服务端 `0.10.0-m10`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
+
+## v1.4.2 发布与 Web 静态资源优化（2026-12-26）
+
+- **变动**：新增 [server/internal/app/web.go](server/internal/app/web.go) 自定义静态处理器，替代 `apis.Static`：优先返回预压缩 `.gz` 文件（正确解析 `Accept-Encoding` 的 gzip/`*` 与 `q=0`），回退原始文件；响应统一设置 `Cache-Control: no-cache`、`Vary: Accept-Encoding`、`ETag`（压缩变体带 `-gz` 后缀）并保留 `Last-Modified` / 304 条件请求；隐藏点文件与直接 `.gz` 访问。`server/internal/app/bootstrap.go` 挂载处理器并绑定 `apis.SkipSuccessActivityLog()`。[server/Dockerfile](server/Dockerfile) 的 `with-web` 阶段在镜像内剔除 `canvaskit/webparagraph`、`skwasm*`、`wimp*`、`*.symbols`、`flutter.js.map`，并对 >1KB 的 `.js`/`.wasm`/`.html`/`.json`/`.frag`/`.ttf`/`NOTICES` 预生成 `gzip -9 -n` 文件。新增 [server/web_static_test.go](server/web_static_test.go) 覆盖压缩协商、q=0/通配符、ETag 304、嵌套路径、点文件/直接 `.gz`/缺失文件 404。
+- **版本与提交**：客户端升至 `1.4.2+7`、服务端升至 `0.10.0-m10`；提交 `0dc5587`（静态资源压缩与缓存）与 `42dcae1`（版本升级）已推送 `main`，标签 `v1.4.2` 指向 `42dcae1`。
+- **验证**：服务端 `gofmt -l .`（无输出）、`go vet ./...`、`go test -count=1 ./...` 全通过；客户端 `flutter analyze`（无问题）、`flutter test`（33 项全通过）。生产部署后 `/api/renovation/v1/health` 返回 `0.10.0-m10`，`/version.json` 返回 `1.4.2` / build `7`；`main.dart.js` 带 `Accept-Encoding: gzip` 传输 1,241,070 字节（原 4,506,139），`canvaskit/chromium/canvaskit.wasm` 传输 2,075,260 字节（原 5,463,539），响应头含 `Content-Encoding: gzip`、`Cache-Control: no-cache`、`ETag`、`Vary: Accept-Encoding`，`If-None-Match` 返回 304 且 0 字节，gzip 解码后与原始 `main.dart.js` SHA-256 一致，`/canvaskit/skwasm.wasm` 返回 404；内置浏览器访问生产站点进入 `#/auth`，资源加载 `main.dart.js` 1212KB、wasm 2027KB、bootstrap 6KB、Roboto 89KB（首屏约 3.4MB，优化前约 10MB），控制台无报错。
+- **生产部署**：镜像 `registry.cn-beijing.aliyuncs.com/extra2001/renojot:42dcae11ff41b28ee95de9c40a3f45f49a6f28b4`，部署前备份 `/home/ilab-deploy-backups/20261226T081239Z-607227-predeploy`，健康检查与网关重载完成。
+- **发布产物**：`RenoJot-v1.4.2-android.apk` 通用签名包 67.5MB（`versionName=1.4.2`、`versionCode=7`、ABI `arm64-v8a / armeabi-v7a / x86_64`、签名 `CN=RenoJot Android Release`，SHA-256 `757444aa6d4810fe7a91be3c0c538813be91c52cc4dbcad3e81a506341924874`）；`RenoJot-v1.4.2-web.zip` 6.3MB / 27 个文件（SHA-256 `afa12675f108f144a8fe987cc3c1ebbf700e32a869a4baed7e6861082b596596`）；`SHA256SUMS.txt` 校验通过。GitHub Release https://github.com/Extra2001/renojot/releases/tag/v1.4.2 已发布为 Latest。
+- **风险与未完成项**：gzip 响应未带 `Content-Length`（Go `ServeContent` 在设置 `Content-Encoding` 时跳过，使用 chunked 传输，浏览器加载正常）；静态资源使用 `Cache-Control: no-cache` 每次重新验证（命中 ETag 返回 304），尚未启用内容哈希永久缓存；仅启用 gzip，未引入 brotli；APK 未真机复测；中文字体仍按需从 `fonts.gstatic.com` 拉取分片。
 
 ## v1.4.1 发布（2026-12-26）
 

@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -8,6 +9,57 @@ import (
 	"github.com/Extra2001/renojot/cli/internal/core"
 	"github.com/spf13/cobra"
 )
+
+// fetchProjectResource performs a GET for a project-scoped resource list.
+func fetchProjectResource(app *core.App, projectID, resource string) (any, error) {
+	return app.DoJSON(http.MethodGet, core.APIPath("projects", projectID, resource), nil)
+}
+
+// txDetails renders the target transaction fields shown before a confirmation prompt.
+func txDetails(projectID, txID string, tx map[string]any) []string {
+	lines := []string{
+		"项目: " + projectID,
+		"流水: " + txID,
+	}
+	if v := core.StringValue(tx, "txType"); v != "" {
+		lines = append(lines, "类型: "+v)
+	}
+	if amount, ok := core.Int64Value(tx, "amountCents"); ok {
+		lines = append(lines, fmt.Sprintf("金额: %d 分", amount))
+	}
+	if v := core.StringValue(tx, "status"); v != "" {
+		lines = append(lines, "状态: "+v)
+	}
+	if v := core.StringValue(tx, "category"); v != "" {
+		lines = append(lines, "分类: "+v)
+	}
+	if v := core.StringValue(tx, "itemId"); v != "" {
+		lines = append(lines, "关联物品: "+v)
+	}
+	if v := core.StringValue(tx, "contractId"); v != "" {
+		lines = append(lines, "关联合同: "+v)
+	}
+	if v := core.StringValue(tx, "originalTransactionId"); v != "" {
+		lines = append(lines, "原流水: "+v)
+	}
+	if v := core.StringValue(tx, "occurredAt"); v != "" {
+		lines = append(lines, "发生时间: "+v)
+	}
+	return lines
+}
+
+// loadTransaction fetches the transaction list and resolves the target transaction.
+func loadTransaction(app *core.App, projectID, txID string) (map[string]any, error) {
+	data, err := fetchProjectResource(app, projectID, "transactions")
+	if err != nil {
+		return nil, err
+	}
+	tx := core.FindByID(data, txID)
+	if tx == nil {
+		return nil, core.NotFoundError("流水")
+	}
+	return tx, nil
+}
 
 // NewTransactions builds the top-level transactions command group.
 func NewTransactions(app *core.App) *cobra.Command {
@@ -62,6 +114,7 @@ func newTransactionsListCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&itemID, "item-id", "", "按关联物品 id 筛选（选填）")
 	cmd.Flags().StringVar(&contractID, "contract-id", "", "按关联合同 id 筛选（选填）")
 	cmd.Flags().StringVar(&txType, "tx-type", "", "按交易类型筛选：expense / refund（选填）")
+	core.EnumFlag(cmd, "tx-type", "expense", "refund")
 	return cmd
 }
 
@@ -95,6 +148,10 @@ func addTxOptionalFlags(cmd *cobra.Command, f *txOptional, defaultTxType string)
 	fs.Int64Var(&f.newConfirmedTotalCents, "new-confirmed-total-cents", 0, "调整后的物品成交总价，人民币整数分（仅 price_drop 退款生效）")
 	fs.StringVar(&f.occurredAt, "occurred-at", "", "发生时间（RFC3339，选填）")
 	fs.StringVar(&f.note, "note", "", "备注（选填）")
+	core.EnumFlag(cmd, "tx-type", "expense", "refund")
+	core.EnumFlag(cmd, "payment-stage", "full", "deposit", "milestone", "balance", "install", "other")
+	core.EnumFlag(cmd, "status", "settled", "pending_refund")
+	core.EnumFlag(cmd, "refund-kind", "price_drop", "rebuy", "cancel")
 }
 
 func applyTxOptionalIfChanged(cmd *cobra.Command, body map[string]any, f *txOptional) {
@@ -182,18 +239,27 @@ func newTransactionsUpdateCmd(app *core.App) *cobra.Command {
 }
 
 func newTransactionsDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <tx-id>",
 		Short: "删除一笔流水",
 		Long: "调用 DELETE /projects/{id}/transactions/{txId} 永久删除流水。\n" +
 			"支出存在退款记录时会返回 transaction_has_refunds；删除已到账降价退款会恢复物品成交价。\n" +
-			"不可撤销，需要 --yes 确认；仅项目家庭成员可操作。",
+			"不可撤销：执行前会先读取目标流水，并在交互式终端列出详情与影响，要求输入 DELETE 确认。\n" +
+			"--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。仅项目家庭成员可操作。",
 		Args: core.ExactArgs(2),
-		Example: "  renojot transactions delete p_123 t_1 --yes\n" +
+		Example: "  renojot transactions delete p_123 t_1\n" +
 			"  renojot transactions delete p_123 t_1 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除流水"); err != nil {
-				return err
+			if !app.DryRun {
+				tx, err := loadTransaction(app, args[0], args[1])
+				if err != nil {
+					return err
+				}
+				details := append(txDetails(args[0], args[1], tx),
+					"影响: 永久删除该流水，不可恢复；存在退款时可能被服务端拒绝；删除已到账降价退款会恢复物品成交价")
+				if err := app.RequireHumanConfirm("删除流水", "DELETE", details...); err != nil {
+					return err
+				}
 			}
 			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "transactions", args[1]), nil)
 			if err != nil {
@@ -202,22 +268,33 @@ func newTransactionsDeleteCmd(app *core.App) *cobra.Command {
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }
 
 func newTransactionsSettleCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "settle <project-id> <tx-id>",
 		Short: "把待退退款标记为已到账",
 		Long: "调用 PATCH /projects/{id}/transactions/{txId}/settle 把 pending_refund 退款标记为 settled。\n" +
 			"该操作幂等：已结算的退款再次调用直接返回当前流水；仅退款记录可结算，已冲正的退款会被拒绝。\n" +
-			"降价退款（price_drop）结算时会同步调整关联物品成交价。\n" +
-			"需要 --yes 确认；仅项目家庭成员可操作。",
+			"降价退款（price_drop）结算时会同步调整关联物品成交价（若适用）。\n" +
+			"执行前会先读取目标流水，并在交互式终端列出详情与影响，要求输入 SETTLE 确认；\n" +
+			"--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。仅项目家庭成员可操作。",
 		Args: core.ExactArgs(2),
-		Example: "  renojot transactions settle p_123 t_1 --yes\n" +
+		Example: "  renojot transactions settle p_123 t_1\n" +
 			"  renojot transactions settle p_123 t_1 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("标记退款已到账"); err != nil {
-				return err
+			if !app.DryRun {
+				tx, err := loadTransaction(app, args[0], args[1])
+				if err != nil {
+					return err
+				}
+				details := append(txDetails(args[0], args[1], tx),
+					"影响: 将退款标记为已到账；降价退款会同步调整物品成交价（若适用）")
+				if err := app.RequireHumanConfirm("标记退款已到账", "SETTLE", details...); err != nil {
+					return err
+				}
 			}
 			data, err := app.DoJSON(http.MethodPatch, core.APIPath("projects", args[0], "transactions", args[1], "settle"), nil)
 			if err != nil {
@@ -226,6 +303,8 @@ func newTransactionsSettleCmd(app *core.App) *cobra.Command {
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "SETTLE")
+	return cmd
 }
 
 func newTransactionsReverseCmd(app *core.App) *cobra.Command {
@@ -237,14 +316,28 @@ func newTransactionsReverseCmd(app *core.App) *cobra.Command {
 			"已冲正的流水重复调用保持幂等（直接返回当前记录）；\n" +
 			"支出存在未冲正退款时会返回 transaction_has_refunds，请先冲正相关退款；\n" +
 			"冲正已到账的降价退款会恢复物品成交价。\n" +
-			"可选 --reason 记录原因（不超过 200 字）。需要 --yes 确认；仅项目家庭成员可操作。",
+			"可选 --reason 记录原因（不超过 200 字）。执行前会先读取目标流水，并在交互式终端列出详情与影响，\n" +
+			"要求输入 REVERSE 确认；--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。\n" +
+			"仅项目家庭成员可操作。",
 		Args: core.ExactArgs(2),
-		Example: "  renojot transactions reverse p_123 t_1 --yes\n" +
-			"  renojot transactions reverse p_123 t_1 --reason 录入错误 --yes\n" +
+		Example: "  renojot transactions reverse p_123 t_1\n" +
+			"  renojot transactions reverse p_123 t_1 --reason 录入错误\n" +
 			"  renojot transactions reverse p_123 t_1 --reason 录入错误 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("冲正流水"); err != nil {
-				return err
+			if !app.DryRun {
+				tx, err := loadTransaction(app, args[0], args[1])
+				if err != nil {
+					return err
+				}
+				details := txDetails(args[0], args[1], tx)
+				if r := strings.TrimSpace(reason); r != "" {
+					details = append(details, "原因: "+r)
+				}
+				details = append(details,
+					"影响: 冲正后流水标记为 reversed，不再计入账本；已到账降价退款会恢复物品成交价（若适用）")
+				if err := app.RequireHumanConfirm("冲正流水", "REVERSE", details...); err != nil {
+					return err
+				}
 			}
 			body := map[string]any{}
 			core.SetIfChanged(cmd, body, "reason", "reason", reason)
@@ -256,5 +349,6 @@ func newTransactionsReverseCmd(app *core.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "冲正原因（选填，不超过 200 字）")
+	core.MarkHumanConfirm(cmd, "REVERSE")
 	return cmd
 }

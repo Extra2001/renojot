@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // ErrDryRun signals that a mutating request was only printed, not sent.
@@ -29,13 +30,110 @@ func UsageError(code, message string) *Error {
 }
 
 // Emit writes JSON to stdout using pretty or compact formatting.
+// When --fields is set, stdout JSON is projected to the requested dotted paths.
 func (a *App) Emit(v any) error {
+	if fields := ParseFieldPaths(a.Fields); len(fields) > 0 {
+		projected, err := projectFields(v, fields)
+		if err != nil {
+			return &Error{Code: "output_error", Message: "字段过滤失败: " + err.Error(), ExitCode: 1}
+		}
+		v = projected
+	}
+	return a.emitRaw(v)
+}
+
+func (a *App) emitRaw(v any) error {
 	enc := json.NewEncoder(a.Out)
 	enc.SetEscapeHTML(false)
 	if !a.Compact {
 		enc.SetIndent("", "  ")
 	}
 	return enc.Encode(v)
+}
+
+type fieldNode struct {
+	leaf     bool
+	children map[string]*fieldNode
+}
+
+// ParseFieldPaths splits a --fields value into non-empty dotted paths.
+func ParseFieldPaths(spec string) [][]string {
+	parts := strings.Split(spec, ",")
+	out := make([][]string, 0, len(parts))
+	for _, raw := range parts {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		segs := strings.Split(raw, ".")
+		clean := make([]string, 0, len(segs))
+		for _, seg := range segs {
+			if seg = strings.TrimSpace(seg); seg != "" {
+				clean = append(clean, seg)
+			}
+		}
+		if len(clean) > 0 {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func projectFields(v any, paths [][]string) (any, error) {
+	root := &fieldNode{children: map[string]*fieldNode{}}
+	for _, path := range paths {
+		node := root
+		for _, seg := range path {
+			if node.children == nil {
+				node.children = map[string]*fieldNode{}
+			}
+			child := node.children[seg]
+			if child == nil {
+				child = &fieldNode{}
+				node.children[seg] = child
+			}
+			node = child
+		}
+		node.leaf = true
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := decodeJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	return applyFieldNode(decoded, root), nil
+}
+
+func applyFieldNode(v any, node *fieldNode) any {
+	if node == nil {
+		return nil
+	}
+	if node.leaf {
+		return v
+	}
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(node.children))
+		for key, child := range node.children {
+			val, ok := t[key]
+			if !ok {
+				continue
+			}
+			out[key] = applyFieldNode(val, child)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(t))
+		for _, item := range t {
+			out = append(out, applyFieldNode(item, node))
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 type errorEnvelope struct {

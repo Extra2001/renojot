@@ -1,6 +1,7 @@
 package records
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -70,6 +71,7 @@ func newListCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&stage, "stage", "", "按施工阶段名称筛选（对应 stageName）")
 	cmd.Flags().StringVar(&q, "q", "", "关键词模糊搜索（正文、房间、墙面、阶段）")
 	cmd.Flags().IntVar(&limit, "limit", 0, "返回条数上限（1-200，默认 50；仅正整数时携带）")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -147,6 +149,7 @@ func newCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见性：family / shared（选填；非家庭成员强制 shared）")
 	cmd.Flags().StringVar(&clientOpID, "client-op-id", "", "客户端幂等操作 id（选填）")
 	cmd.Flags().StringArrayVar(&files, "file", nil, "附件文件路径，可重复指定，最多 9 个；传 - 从标准输入读取")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -191,20 +194,31 @@ func newUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&wall, "wall", "", "墙面标签（选填，对应 wallLabel）")
 	cmd.Flags().StringVar(&stage, "stage", "", "施工阶段名称（选填，对应 stageName）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见性：family / shared（选填，仅家庭成员生效）")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
 func newDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <record-id>",
-		Short: "永久删除现场记录（需 --yes 确认）",
-		Long: "永久删除一条现场记录及其关联附件，不可恢复。需要 --yes 确认（--dry-run 可预览请求）。\n" +
+		Short: "永久删除现场记录（需人工确认）",
+		Long: "永久删除一条现场记录及其关联附件，不可恢复。执行前会读取目标记录并在交互式终端展示详情，要求人工输入 DELETE 确认；非交互环境会拒绝执行。\n" +
+			"--dry-run 只预览删除请求，不读取目标、不要求确认，也不发送任何请求。\n" +
 			"权限：项目成员且可写入共享内容；非家庭成员只能删除自己创建的 shared 记录，否则返回 404 not_found。",
 		Args:    core.ExactArgs(2),
-		Example: "  renojot records delete p_123 r_456 --yes\n  renojot records delete p_123 r_456 --dry-run",
+		Example: "  renojot records delete p_123 r_456\n  renojot records delete p_123 r_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除现场记录"); err != nil {
-				return err
+			if !app.DryRun {
+				detailData, err := app.DoJSON(http.MethodGet,
+					core.APIPath("projects", args[0], "records", args[1]), nil)
+				if err != nil {
+					return err
+				}
+				record, _ := detailData.(map[string]any)
+				if err := app.RequireHumanConfirm("删除现场记录", "DELETE",
+					deleteRecordDetails(args[0], args[1], record)...); err != nil {
+					return err
+				}
 			}
 			data, err := app.DoJSON(http.MethodDelete,
 				core.APIPath("projects", args[0], "records", args[1]), nil)
@@ -214,6 +228,8 @@ func newDeleteCmd(app *core.App) *cobra.Command {
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }
 
 func newAddAttachmentsCmd(app *core.App) *cobra.Command {
@@ -254,18 +270,27 @@ func newAddAttachmentsCmd(app *core.App) *cobra.Command {
 }
 
 func newDeleteAttachmentCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete-attachment <project-id> <record-id> <attachment-id>",
-		Short: "删除现场记录附件（需 --yes 确认）",
-		Long: "删除记录下的单个附件，服务端会递增记录修订号并返回更新后的记录。需要 --yes 确认。\n" +
+		Short: "删除现场记录附件（需人工确认）",
+		Long: "删除记录下的单个附件，服务端会递增记录修订号并返回更新后的记录。执行前会读取目标记录并在交互式终端展示详情，要求人工输入 DELETE 确认；非交互环境会拒绝执行。\n" +
+			"--dry-run 只预览删除请求，不读取目标、不要求确认，也不发送任何请求。\n" +
 			"若记录正文为空且这是最后一个附件，服务端返回 400 empty_record（记录至少需要保留一句话或一张照片）。\n" +
 			"权限：项目成员且可写入共享内容；非家庭成员只能操作自己创建的 shared 记录，否则返回 404 not_found。",
 		Args: core.ExactArgs(3),
-		Example: "  renojot records delete-attachment p_123 r_456 att_789 --yes\n" +
+		Example: "  renojot records delete-attachment p_123 r_456 att_789\n" +
 			"  renojot records delete-attachment p_123 r_456 att_789 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除记录附件"); err != nil {
-				return err
+			if !app.DryRun {
+				detailData, err := app.DoJSON(http.MethodGet,
+					core.APIPath("projects", args[0], "records", args[1]), nil)
+				if err != nil {
+					return err
+				}
+				if err := app.RequireHumanConfirm("删除记录附件", "DELETE",
+					deleteAttachmentDetails(args[0], args[1], args[2], detailData)...); err != nil {
+					return err
+				}
 			}
 			data, err := app.DoJSON(http.MethodDelete,
 				core.APIPath("projects", args[0], "records", args[1], "attachments", args[2]), nil)
@@ -274,6 +299,77 @@ func newDeleteAttachmentCmd(app *core.App) *cobra.Command {
 			}
 			return app.Emit(data)
 		},
+	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
+}
+
+func deleteRecordDetails(projectID, recordID string, record map[string]any) []string {
+	content, room, stage := "", "", ""
+	if record != nil {
+		content = core.StringValue(record, "content")
+		room = core.StringValue(record, "roomName")
+		stage = core.StringValue(record, "stageName")
+	}
+	attachments := attachmentCount(record)
+	roomLine, stageLine := "", ""
+	if room != "" {
+		roomLine = "房间: " + room
+	}
+	if stage != "" {
+		stageLine = "阶段: " + stage
+	}
+	return core.SummaryLines(
+		"项目: "+projectID,
+		"记录: "+recordID,
+		"内容: "+core.TruncateText(content, 80),
+		roomLine,
+		stageLine,
+		fmt.Sprintf("附件数量: %d", attachments),
+		fmt.Sprintf("影响: 将永久删除该记录及其 %d 个附件，不可恢复", attachments),
+	)
+}
+
+func deleteAttachmentDetails(projectID, recordID, attachmentID string, data any) []string {
+	att := core.FindByID(data, attachmentID)
+	name := ""
+	sizeLine := ""
+	if att != nil {
+		for _, key := range []string{"originalName", "fileName", "name"} {
+			if v := core.StringValue(att, key); v != "" {
+				name = v
+				break
+			}
+		}
+		if size, ok := core.Int64Value(att, "sizeBytes"); ok {
+			sizeLine = fmt.Sprintf("大小: %d 字节", size)
+		}
+	}
+	nameLine := ""
+	if name != "" {
+		nameLine = "文件名: " + name
+	}
+	return core.SummaryLines(
+		"项目: "+projectID,
+		"记录: "+recordID,
+		"附件: "+attachmentID,
+		nameLine,
+		sizeLine,
+		"影响: 将永久删除该附件，不可恢复，记录修订号递增",
+	)
+}
+
+func attachmentCount(record map[string]any) int {
+	if record == nil {
+		return 0
+	}
+	switch v := record["attachments"].(type) {
+	case []any:
+		return len(v)
+	case []map[string]any:
+		return len(v)
+	default:
+		return 0
 	}
 }
 

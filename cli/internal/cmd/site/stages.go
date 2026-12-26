@@ -91,6 +91,8 @@ func newStagesCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "", "状态：pending / in_progress / done / skipped（选填，默认 pending）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见范围：family / shared（选填，默认 shared）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填）")
+	core.EnumFlag(cmd, "status", "pending", "in_progress", "done", "skipped")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -124,26 +126,47 @@ func newStagesUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "", "状态：pending / in_progress / done / skipped（选填）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见范围：family / shared（选填）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填，空串可清空）")
+	core.EnumFlag(cmd, "status", "pending", "in_progress", "done", "skipped")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
 func newStagesDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <stage-id>",
 		Short: "删除施工阶段",
-		Long:  "删除指定施工阶段，不可恢复。仅家庭成员可调用；需要 --yes 确认（--dry-run 时会打印请求而不发送）。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot stages delete p_123 st_456 --yes\n" +
+		Long: "删除指定施工阶段，不可恢复。仅家庭成员可调用。\n" +
+			"执行前会读取目标阶段并在交互式终端展示项目、阶段 id、名称、排序、状态与影响，需人工输入确认短语 DELETE；" +
+			"非交互环境会直接拒绝，--dry-run 时仅打印请求而不发送且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot stages delete p_123 st_456\n" +
 			"  renojot stages delete p_123 st_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除施工阶段"); err != nil {
-				return err
+			projectID, stageID := args[0], args[1]
+			if !app.DryRun {
+				stage, err := fetchTarget(app, projectID, "stages", stageID, "施工阶段")
+				if err != nil {
+					return err
+				}
+				details := core.SummaryLines(
+					detailField("项目", projectID),
+					detailField("阶段 id", stageID),
+					detailField("名称", core.TruncateText(core.StringValue(stage, "name"), 60)),
+					intDetailField("排序", stage, "sortOrder"),
+					detailField("状态", core.StringValue(stage, "status")),
+					"影响: 将永久删除该施工阶段，不可恢复",
+				)
+				if err := app.RequireHumanConfirm("删除施工阶段", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "stages", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "stages", stageID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

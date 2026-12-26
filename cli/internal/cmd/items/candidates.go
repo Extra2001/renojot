@@ -1,6 +1,7 @@
 package items
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/Extra2001/renojot/cli/internal/core"
@@ -25,6 +26,9 @@ type candidateFlags struct {
 	cabinetNetD      int64
 	cabinetNetH      int64
 	clearDimensions  bool
+	infoSource       string
+	infoQueriedAt    string
+	infoVerified     bool
 	expectedRevision int64
 }
 
@@ -50,6 +54,9 @@ func (f *candidateFlags) register(cmd *cobra.Command, forUpdate bool) {
 	cmd.Flags().Int64Var(&f.cabinetNetD, "cabinet-net-depth-mm", 0, "柜内净深度，毫米（选填）")
 	cmd.Flags().Int64Var(&f.cabinetNetH, "cabinet-net-height-mm", 0, "柜内净高度，毫米（选填）")
 	cmd.Flags().BoolVar(&f.clearDimensions, "clear-dimensions", false, "清空全部尺寸（选填，仅更新时有效）")
+	cmd.Flags().StringVar(&f.infoSource, "info-source", "", "信息来源（选填，如官网/说明书/门店/评测）")
+	cmd.Flags().StringVar(&f.infoQueriedAt, "info-queried-at", "", "信息查询时间（选填，YYYY-MM-DD 或 RFC3339）")
+	cmd.Flags().BoolVar(&f.infoVerified, "info-verified", false, "是否已人工核实（选填，默认 false；未核实参数不得作为确定事实）")
 	if forUpdate {
 		cmd.Flags().Int64Var(&f.expectedRevision, "expected-revision", 0, "当前候选型号版本号 revision（必填）")
 	}
@@ -73,13 +80,17 @@ func (f *candidateFlags) apply(cmd *cobra.Command, body map[string]any) {
 	core.SetIfChanged(cmd, body, "cabinet-net-depth-mm", "cabinetNetDepthMm", f.cabinetNetD)
 	core.SetIfChanged(cmd, body, "cabinet-net-height-mm", "cabinetNetHeightMm", f.cabinetNetH)
 	core.SetIfChanged(cmd, body, "clear-dimensions", "clearDimensions", f.clearDimensions)
+	core.SetIfChanged(cmd, body, "info-source", "infoSource", f.infoSource)
+	core.SetIfChanged(cmd, body, "info-queried-at", "infoQueriedAt", f.infoQueriedAt)
+	core.SetIfChanged(cmd, body, "info-verified", "infoVerified", f.infoVerified)
 }
 
 func newCandidateCmd(app *core.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "candidate",
 		Short: "物品候选型号管理",
-		Long:  "为采购物品新增、修改或删除候选型号。尺寸统一使用毫米整数，未知值不传（不传即保留未知）；--clear-dimensions 可清空全部尺寸。",
+		Long: "为采购物品新增、修改或删除候选型号。尺寸统一使用毫米整数，未知值不传（不传即保留未知）；--clear-dimensions 可清空全部尺寸。\n" +
+			"研究信息字段：--info-source 记录信息来源，--info-queried-at 记录查询时间，--info-verified 标记是否已人工核实；未核实参数不得作为确定事实。",
 	}
 	cmd.AddCommand(
 		newCandidateCreateCmd(app),
@@ -94,11 +105,14 @@ func newCandidateCreateCmd(app *core.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create <project-id> <item-id>",
 		Short: "新增候选型号",
-		Long: "为物品新增候选型号。尺寸单位为毫米，可选字段仅在显式传入时发送；0 为合法尺寸值。\n" +
-			"净空校验使用柜内净尺寸与机身尺寸或厂家最小预留（取较大者）比较。",
+		Long: "为物品新增候选型号。尺寸单位为毫米，可选字段仅在显式传入时发送；0 为合法尺寸值；未知尺寸不传即保留未知。\n" +
+			"净空校验使用柜内净尺寸与机身尺寸或厂家最小预留（取较大者）比较。\n" +
+			"研究信息：--info-source 填写信息来源（如官网/说明书/门店/评测），--info-queried-at 填写查询时间（YYYY-MM-DD 或 RFC3339），" +
+			"--info-verified 标记是否已人工核实；未核实信息不得作为确定事实，仅作为待核实参考。",
 		Args: core.ExactArgs(2),
 		Example: "  renojot items candidate create p_123 it_456 --model-name X1 --brand 示例 --body-width-mm 600 --cabinet-net-width-mm 650\n" +
-			"  renojot items candidate create p_123 it_456 --model-name Y2 --specs-text 额定功率 2000W --install-notes 需 16A 插座",
+			"  renojot items candidate create p_123 it_456 --model-name Y2 --specs-text 额定功率 2000W --install-notes 需 16A 插座\n" +
+			"  renojot items candidate create p_123 it_456 --model-name X1 --info-source 官网 --info-queried-at 2026-01-02 --info-verified=false",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := core.RequireFlags(cmd, "model-name"); err != nil {
 				return err
@@ -122,11 +136,14 @@ func newCandidateUpdateCmd(app *core.App) *cobra.Command {
 		Use:   "update <project-id> <item-id> <candidate-id>",
 		Short: "更新候选型号（乐观锁）",
 		Long: "按 --expected-revision 乐观锁更新候选型号；版本不一致返回 409 revision_conflict。\n" +
-			"可选字段仅在显式传入时发送，尺寸支持显式 0；--clear-dimensions 清空全部尺寸。\n" +
+			"可选字段仅在显式传入时发送，尺寸支持显式 0；--clear-dimensions 清空全部尺寸；未知尺寸不传即保留未知。\n" +
+			"研究信息：--info-source / --info-queried-at / --info-verified 仅显式传入时发送，--info-verified=false 可显式标记未核实；" +
+			"未核实信息不得作为确定事实。\n" +
 			"若该候选是物品当前选定型号且尺寸或安装要求变化，关联交底卡需重新确认。",
 		Args: core.ExactArgs(3),
 		Example: "  renojot items candidate update p_123 it_456 c_789 --expected-revision 1 --body-width-mm 600\n" +
-			"  renojot items candidate update p_123 it_456 c_789 --expected-revision 2 --clear-dimensions",
+			"  renojot items candidate update p_123 it_456 c_789 --expected-revision 2 --clear-dimensions\n" +
+			"  renojot items candidate update p_123 it_456 c_789 --expected-revision 3 --info-source 门店 --info-verified",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := core.RequireFlags(cmd, "expected-revision"); err != nil {
 				return err
@@ -145,24 +162,63 @@ func newCandidateUpdateCmd(app *core.App) *cobra.Command {
 }
 
 func newCandidateDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <item-id> <candidate-id>",
 		Short: "删除候选型号",
-		Long:  "永久删除候选型号及其报价、关联记录；需要 --yes 确认，不可撤销。若为已选型号会清空物品选择。",
-		Args:  core.ExactArgs(3),
-		Example: "  renojot items candidate delete p_123 it_456 c_789 --yes\n" +
+		Long: "永久删除候选型号及其报价、关联记录，不可恢复；若为已选型号会清空物品选择。\n" +
+			"执行前会在交互式终端展示将删除的候选型号详情并要求输入 DELETE 确认；" +
+			"--dry-run 仅预览将发送的删除请求，不访问详情、不执行删除且无需确认。",
+		Args: core.ExactArgs(3),
+		Example: "  renojot items candidate delete p_123 it_456 c_789\n" +
 			"  renojot items candidate delete p_123 it_456 c_789 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除候选型号"); err != nil {
-				return err
+			projectID, itemID, candidateID := args[0], args[1], args[2]
+			if !app.DryRun {
+				detail, err := app.DoJSON(http.MethodGet, core.APIPath("projects", projectID, "items", itemID), nil)
+				if err != nil {
+					return err
+				}
+				detailMap, _ := detail.(map[string]any)
+				if detailMap == nil {
+					detailMap = map[string]any{}
+				}
+				candidate := core.FindByID(detail, candidateID)
+				if candidate == nil {
+					return core.NotFoundError("候选型号")
+				}
+				quotes, _ := countListField(candidate, "quotes")
+				linkedRecords, _ := countListField(candidate, "linkedRecords")
+				selected := core.StringValue(detailMap, "selectedCandidateId") == candidateID
+				details := []string{
+					"项目: " + projectID,
+					"物品: " + itemLabel(detailMap, itemID),
+					"候选型号: " + candidateLabel(candidate, candidateID),
+					fmt.Sprintf("报价: %d 条", quotes),
+					fmt.Sprintf("关联记录: %d 条", linkedRecords),
+				}
+				if selected {
+					details = append(details, "是否已选定: 是（删除后将清空物品选择）")
+				} else {
+					details = append(details, "是否已选定: 否")
+				}
+				impact := "影响: 将永久删除该候选型号及其报价、关联记录，不可恢复"
+				if selected {
+					impact += "；该型号是当前已选型号，删除后将清空物品选择"
+				}
+				details = append(details, impact)
+				if err := app.RequireHumanConfirm("删除候选型号", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "items", args[1], "candidates", args[2]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "items", itemID, "candidates", candidateID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }
 
 func newQuoteCmd(app *core.App) *cobra.Command {
@@ -212,22 +268,64 @@ func newQuoteCreateCmd(app *core.App) *cobra.Command {
 }
 
 func newQuoteDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <item-id> <candidate-id> <quote-id>",
 		Short: "删除候选型号报价",
-		Long:  "永久删除指定报价；需要 --yes 确认，不可撤销。",
-		Args:  core.ExactArgs(4),
-		Example: "  renojot items quote delete p_123 it_456 c_789 q_012 --yes\n" +
+		Long: "永久删除指定报价，不可恢复。\n" +
+			"执行前会在交互式终端展示将删除的报价详情并要求输入 DELETE 确认；" +
+			"--dry-run 仅预览将发送的删除请求，不访问详情、不执行删除且无需确认。",
+		Args: core.ExactArgs(4),
+		Example: "  renojot items quote delete p_123 it_456 c_789 q_012\n" +
 			"  renojot items quote delete p_123 it_456 c_789 q_012 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除报价"); err != nil {
-				return err
+			projectID, itemID, candidateID, quoteID := args[0], args[1], args[2], args[3]
+			if !app.DryRun {
+				detail, err := app.DoJSON(http.MethodGet, core.APIPath("projects", projectID, "items", itemID), nil)
+				if err != nil {
+					return err
+				}
+				detailMap, _ := detail.(map[string]any)
+				if detailMap == nil {
+					detailMap = map[string]any{}
+				}
+				quote := core.FindByID(detail, quoteID)
+				if quote == nil {
+					return core.NotFoundError("报价")
+				}
+				candidate := core.FindByID(detail, candidateID)
+				modelName := candidateID
+				if candidate != nil {
+					if v := core.StringValue(candidate, "modelName"); v != "" {
+						modelName = v
+					}
+				}
+				details := []string{
+					"项目: " + projectID,
+					"物品: " + itemLabel(detailMap, itemID),
+					"候选型号: " + modelName,
+					"报价: " + quoteID,
+				}
+				if cents, ok := core.Int64Value(quote, "priceCents"); ok {
+					details = append(details, fmt.Sprintf("金额: %d 分", cents))
+				}
+				if channel := core.StringValue(quote, "channel"); channel != "" {
+					details = append(details, "渠道: "+channel)
+				}
+				if quotedDate := core.StringValue(quote, "quotedDate"); quotedDate != "" {
+					details = append(details, "日期: "+quotedDate)
+				}
+				details = append(details, "影响: 永久删除该报价，不可恢复")
+				if err := app.RequireHumanConfirm("删除报价", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "items", args[1], "candidates", args[2], "quotes", args[3]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "items", itemID, "candidates", candidateID, "quotes", quoteID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

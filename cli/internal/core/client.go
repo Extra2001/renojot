@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -170,7 +171,7 @@ func (a *App) CallMultipart(method, path string, fields map[string]string, files
 				"files":  fileList,
 			},
 		}
-		if err := a.Emit(payload); err != nil {
+		if err := a.emitRaw(payload); err != nil {
 			return nil, &Error{Code: "output_error", Message: err.Error(), ExitCode: 1}
 		}
 		return nil, ErrDryRun
@@ -230,7 +231,7 @@ func (a *App) sendRequest(method, path string, query url.Values, headers map[str
 	if !public && a.resolvedToken == "" {
 		return nil, &Error{
 			Code:     "not_logged_in",
-			Message:  "未登录：请先运行 renojot login，或通过 RENOJOT_TOKEN 提供登录令牌",
+			Message:  "未登录当前服务器：请先运行 renojot auth login，或通过 --server 与 RENOJOT_TOKEN 指定对应服务器的登录令牌",
 			ExitCode: 1,
 		}
 	}
@@ -271,7 +272,7 @@ func (a *App) sendRequest(method, path string, query url.Values, headers map[str
 			if body != nil {
 				_ = body.Close()
 			}
-			return nil, &Error{Code: "network_error", Message: "网络请求失败: " + err.Error(), ExitCode: 1}
+			return nil, &Error{Code: "network_error", Message: "网络请求失败: " + sanitizeErrorMessage(err.Error()), ExitCode: 1}
 		}
 		if resp.StatusCode == http.StatusUnauthorized && !public && attempt == 0 && a.resolvedToken != "" {
 			_ = resp.Body.Close()
@@ -384,21 +385,21 @@ func (a *App) doRefresh() (map[string]any, error) {
 	if a.resolvedToken == "" {
 		return nil, &Error{
 			Code:     "not_logged_in",
-			Message:  "未登录：请先运行 renojot login，或通过 RENOJOT_TOKEN 提供登录令牌",
+			Message:  "未登录当前服务器：请先运行 renojot auth login，或通过 --server 与 RENOJOT_TOKEN 指定对应服务器的登录令牌",
 			ExitCode: 1,
 		}
 	}
 	endpoint := a.buildURL("/api/collections/users/auth-refresh", nil)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, endpoint, nil)
 	if err != nil {
-		return nil, UsageError("invalid_url", "构造请求失败: "+err.Error())
+		return nil, UsageError("invalid_url", "构造请求失败: "+sanitizeErrorMessage(err.Error()))
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "renojot-cli/"+Version)
 	req.Header.Set("Authorization", "Bearer "+a.resolvedToken)
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, &Error{Code: "network_error", Message: "网络请求失败: " + err.Error(), ExitCode: 1}
+		return nil, &Error{Code: "network_error", Message: "网络请求失败: " + sanitizeErrorMessage(err.Error()), ExitCode: 1}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -438,18 +439,21 @@ func (a *App) doRefresh() (map[string]any, error) {
 		id, _ = rec["id"].(string)
 	}
 	if a.tokenFromConfig {
-		cfg := a.cfg
-		cfg.Token = token
-		cfg.TokenExpires = formatExpiry(expires)
+		key := a.resolvedServer
+		cfg := a.cfg.Normalize()
+		p := cfg.Profiles[key]
+		p.Token = token
+		p.TokenExpires = formatExpiry(expires)
 		if email != "" {
-			cfg.Email = email
+			p.Email = email
 		}
 		if name != "" {
-			cfg.UserName = name
+			p.UserName = name
 		}
 		if id != "" {
-			cfg.UserID = id
+			p.UserID = id
 		}
+		cfg.Profiles[key] = p
 		if err := SaveConfig(a.ConfigPath, cfg); err != nil {
 			return nil, &Error{
 				Code:     "config_write_failed",
@@ -457,9 +461,16 @@ func (a *App) doRefresh() (map[string]any, error) {
 				ExitCode: 1,
 			}
 		}
-		a.cfg = cfg
+		a.cfg = cfg.Normalize()
 	}
 	return m, nil
+}
+
+var tokenQueryPattern = regexp.MustCompile(`(?i)([?&]token=)[^&\s"'<>]+`)
+
+// sanitizeErrorMessage strips short-lived file tokens that may appear in request URLs.
+func sanitizeErrorMessage(s string) string {
+	return tokenQueryPattern.ReplaceAllString(s, "${1}***")
 }
 
 func (a *App) buildURL(path string, query url.Values) string {
@@ -484,7 +495,7 @@ func (a *App) maybeDryRunJSON(method, path string, query url.Values, body any) e
 	} else if method == http.MethodPost {
 		payload["body"] = map[string]any{}
 	}
-	if err := a.Emit(payload); err != nil {
+	if err := a.emitRaw(payload); err != nil {
 		return &Error{Code: "output_error", Message: err.Error(), ExitCode: 1}
 	}
 	return ErrDryRun

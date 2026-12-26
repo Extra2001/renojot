@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -34,7 +36,7 @@ func newTestApp(t *testing.T, serverURL, token string) (*App, *bytes.Buffer, *by
 
 func TestConfigRoundTripAndPermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "config.json")
-	cfg := Config{Server: "http://example.test", Token: "tok", Email: "a@b.test", UserID: "u", UserName: "名", TokenExpires: "2027-01-01T00:00:00Z"}
+	cfg := Config{Server: "HTTP://Example.Test/", Token: "tok", Email: "a@b.test", UserID: "u", UserName: "名", TokenExpires: "2027-01-01T00:00:00Z"}
 	if err := SaveConfig(path, cfg); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -49,11 +51,18 @@ func TestConfigRoundTripAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if loaded != cfg {
-		t.Fatalf("loaded = %#v, want %#v", loaded, cfg)
+	if loaded.Version != configVersion || loaded.CurrentServer != "http://example.test" {
+		t.Fatalf("loaded meta = version %d server %q", loaded.Version, loaded.CurrentServer)
+	}
+	p := loaded.ProfileFor("http://example.test")
+	if p.Token != "tok" || p.Email != "a@b.test" || p.UserID != "u" || p.UserName != "名" || p.TokenExpires != "2027-01-01T00:00:00Z" {
+		t.Fatalf("loaded profile = %#v", p)
+	}
+	if loaded.Token != "" || loaded.Server != "" {
+		t.Fatalf("legacy fields should be cleared: %#v", loaded)
 	}
 	missing, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json"))
-	if err != nil || missing != (Config{}) {
+	if err != nil || missing.CurrentServer != "" || len(missing.Profiles) != 0 {
 		t.Fatalf("missing config = %#v, %v", missing, err)
 	}
 	t.Setenv("RENOJOT_CONFIG", "/tmp/custom.json")
@@ -62,6 +71,212 @@ func TestConfigRoundTripAndPermissions(t *testing.T) {
 	}
 	if got := ResolveConfigPath("/flag.json"); got != "/flag.json" {
 		t.Fatalf("ResolveConfigPath flag = %q", got)
+	}
+}
+
+func TestConfigLegacyMigrationAndOpenPermissionsRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "legacy.json")
+	legacy := `{"server":"http://old.test/","token":"old-token","email":"old@example.test"}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("load legacy: %v", err)
+	}
+	if loaded.ProfileFor("http://old.test").Token != "old-token" || loaded.CurrentServer != "http://old.test" {
+		t.Fatalf("legacy migration = %#v", loaded)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "权限过宽") {
+			t.Fatalf("open permissions should fail, got %v", err)
+		}
+	}
+}
+
+func TestTokenBoundToServerProfile(t *testing.T) {
+	var authA, authB []string
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authA = append(authA, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srvA.Close()
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authB = append(authB, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srvB.Close()
+
+	app, _, _ := newTestApp(t, srvA.URL, "token-for-a")
+	app.ServerFlag = srvB.URL
+	_, err := app.DoJSON(http.MethodGet, "/api/renovation/v1/projects", nil)
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "not_logged_in" {
+		t.Fatalf("expected not_logged_in, got %v", err)
+	}
+	if len(authB) != 0 {
+		t.Fatalf("saved token A leaked to server B: %#v", authB)
+	}
+	if len(authA) != 0 {
+		t.Fatalf("unexpected request to server A: %#v", authA)
+	}
+
+	app2, _, _ := newTestApp(t, srvB.URL, "")
+	app2.TokenFlag = "explicit-token-b"
+	if _, err := app2.DoJSON(http.MethodGet, "/api/renovation/v1/projects", nil); err != nil {
+		t.Fatalf("explicit token failed: %v", err)
+	}
+	if len(authB) != 1 || authB[0] != "Bearer explicit-token-b" {
+		t.Fatalf("explicit token header = %#v", authB)
+	}
+}
+
+func TestEmitFieldProjection(t *testing.T) {
+	var out bytes.Buffer
+	app := NewApp()
+	app.Out = &out
+	app.Fields = "items.id,items.name,summary.total"
+	err := app.Emit(map[string]any{
+		"items":   []any{map[string]any{"id": "i1", "name": "冰箱", "secret": "x"}},
+		"summary": map[string]any{"total": 100, "extra": 1},
+		"other":   "drop",
+	})
+	if err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["other"]; ok {
+		t.Fatalf("unselected top-level field kept: %v", got)
+	}
+	items := got["items"].([]any)
+	row := items[0].(map[string]any)
+	if row["id"] != "i1" || row["name"] != "冰箱" || row["secret"] != nil {
+		t.Fatalf("projected row = %#v", row)
+	}
+	summary := got["summary"].(map[string]any)
+	if summary["extra"] != nil || summary["total"] == nil {
+		t.Fatalf("projected summary = %#v", summary)
+	}
+}
+
+func TestRequireHumanConfirmNeedsInteractiveTerminal(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	app := NewApp()
+	app.Out = &out
+	app.Err = &errBuf
+	app.In = strings.NewReader("DELETE\n")
+	app.ConfigPath = filepath.Join(t.TempDir(), "config.json")
+	err := app.RequireHumanConfirm("删除现场记录", "DELETE", "项目: p1")
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "confirmation_required" || ce.ExitCode != 2 {
+		t.Fatalf("non-interactive confirmation should fail: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("confirmation must not write stdout: %q", out.String())
+	}
+	app.DryRun = true
+	if err := app.RequireHumanConfirm("删除现场记录", "DELETE"); err != nil {
+		t.Fatalf("dry-run should skip confirmation: %v", err)
+	}
+	app.DryRun = false
+	var gotTitle, gotPhrase string
+	var gotDetails []string
+	app.Confirm = func(title, phrase string, details []string) error {
+		gotTitle, gotPhrase, gotDetails = title, phrase, details
+		return nil
+	}
+	if err := app.RequireHumanConfirm("删除现场记录", "DELETE", "项目: p1", "影响: 不可恢复"); err != nil {
+		t.Fatalf("fake confirm: %v", err)
+	}
+	if gotTitle != "删除现场记录" || gotPhrase != "DELETE" || len(gotDetails) != 2 {
+		t.Fatalf("confirm args = %q %q %#v", gotTitle, gotPhrase, gotDetails)
+	}
+}
+
+func TestNetworkErrorsDoNotRetryWrites(t *testing.T) {
+	var count atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+	app, _, _ := newTestApp(t, srv.URL, "tok")
+	_, err := app.DoJSON(http.MethodPost, "/api/renovation/v1/projects", map[string]any{"name": "x"})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "network_error" {
+		t.Fatalf("expected network_error, got %v", err)
+	}
+	if got := count.Load(); got != 1 {
+		t.Fatalf("write request retried after network error: attempts=%d", got)
+	}
+}
+
+func TestWriteTimeoutNotRetried(t *testing.T) {
+	var count atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count.Add(1)
+		time.Sleep(200 * time.Millisecond)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer srv.Close()
+	app, _, _ := newTestApp(t, srv.URL, "tok")
+	app.Timeout = 30 * time.Millisecond
+	start := time.Now()
+	_, err := app.DoJSON(http.MethodPost, "/api/renovation/v1/projects", map[string]any{"name": "x"})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != "network_error" {
+		t.Fatalf("expected timeout network_error, got %v", err)
+	}
+	if got := count.Load(); got != 1 {
+		t.Fatalf("write request retried after timeout: attempts=%d", got)
+	}
+	if time.Since(start) > 150*time.Millisecond {
+		t.Fatalf("timeout did not stop promptly: %v", time.Since(start))
+	}
+}
+
+func TestWriteRetriesOnceAfterAuthRefresh(t *testing.T) {
+	newToken := "h." + base64.RawURLEncoding.EncodeToString([]byte(`{"exp":1800000000}`)) + ".s"
+	var posts, refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/collections/users/auth-refresh":
+			refreshes.Add(1)
+			_, _ = io.WriteString(w, `{"token":"`+newToken+`","record":{"id":"u1"}}`)
+		case "/api/renovation/v1/projects":
+			posts.Add(1)
+			if r.Header.Get("Authorization") != "Bearer "+newToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, `{"status":401,"message":"expired"}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"p1"}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	app, _, _ := newTestApp(t, srv.URL, "old")
+	if _, err := app.DoJSON(http.MethodPost, "/api/renovation/v1/projects", map[string]any{"name": "x"}); err != nil {
+		t.Fatalf("post after refresh: %v", err)
+	}
+	if posts.Load() != 2 || refreshes.Load() != 1 {
+		t.Fatalf("posts=%d refreshes=%d", posts.Load(), refreshes.Load())
+	}
+}
+
+func TestSanitizeErrorMessageRedactsToken(t *testing.T) {
+	msg := `Get "http://x/api/files/c/a/f?token=secret123&thumb=1": dial tcp: refused`
+	got := sanitizeErrorMessage(msg)
+	if strings.Contains(got, "secret123") || !strings.Contains(got, "token=***") {
+		t.Fatalf("sanitized = %q", got)
 	}
 }
 
@@ -190,10 +405,11 @@ func TestCallJSONAutoRefresh(t *testing.T) {
 		t.Fatalf("calls = %#v", calls)
 	}
 	cfg, _ := LoadConfig(app.ConfigPath)
-	if cfg.Token != newToken || cfg.Email != "new@example.test" || cfg.UserName != "新名" {
-		t.Fatalf("config not refreshed: %#v", cfg)
+	p := cfg.ProfileFor(srv.URL)
+	if p.Token != newToken || p.Email != "new@example.test" || p.UserName != "新名" {
+		t.Fatalf("config not refreshed: %#v", p)
 	}
-	if cfg.TokenExpires == "" {
+	if p.TokenExpires == "" {
 		t.Fatal("token expiry not saved")
 	}
 	var out bytes.Buffer
@@ -224,8 +440,8 @@ func TestCallJSONEnvTokenNotPersistedOnRefresh(t *testing.T) {
 		t.Fatalf("call: %v", err)
 	}
 	cfg, _ := LoadConfig(app.ConfigPath)
-	if cfg.Token != "config-old" {
-		t.Fatalf("config token changed for flag source: %q", cfg.Token)
+	if p := cfg.ProfileFor(srv.URL); p.Token != "config-old" {
+		t.Fatalf("config token changed for flag source: %q", p.Token)
 	}
 }
 

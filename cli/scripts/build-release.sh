@@ -1,11 +1,11 @@
 #!/bin/sh
 set -eu
 
-VERSION="${1:-0.1.0}"
+VERSION="${1:-0.2.0}"
 VERSION="${VERSION#v}"
 case "$VERSION" in
   '' | *[!0-9A-Za-z.+-]*)
-    echo "usage: $0 <version> (e.g. 0.1.0)" >&2
+    echo "usage: $0 <version> (e.g. 0.2.0)" >&2
     exit 2
     ;;
 esac
@@ -46,6 +46,8 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; d
   )
   cp "$CLI_DIR/README.md" "$stage/README.md"
   cp "$CLI_DIR/API_COVERAGE.md" "$stage/API_COVERAGE.md"
+  cp "$CLI_DIR/SECURITY_AUDIT.md" "$stage/SECURITY_AUDIT.md"
+  cp "$REPO_DIR/skills/renojot-cli/SKILL.md" "$stage/SKILL.md"
   cp "$REPO_DIR/LICENSE" "$stage/LICENSE"
   name="RenoJot-CLI-v$VERSION-$os-$arch"
   if [ "$os" = windows ]; then
@@ -65,7 +67,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
             zf.writestr(info, f.read())
 PY
   else
-    COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$name.tar.gz" -C "$stage" "$bin" README.md API_COVERAGE.md LICENSE
+    COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$name.tar.gz" -C "$stage" "$bin" README.md API_COVERAGE.md SECURITY_AUDIT.md SKILL.md LICENSE
   fi
   rm -rf "$stage"
   if [ -z "$ARCHIVES" ]; then

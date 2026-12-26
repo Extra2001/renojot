@@ -33,12 +33,18 @@ func writeTestConfig(t *testing.T, serverURL string) string {
 
 func runRecordsCmd(t *testing.T, serverURL, stdin string, args ...string) (string, error) {
 	t.Helper()
+	return runRecordsCmdWithConfirm(t, serverURL, stdin, nil, args...)
+}
+
+func runRecordsCmdWithConfirm(t *testing.T, serverURL, stdin string, confirm core.ConfirmFunc, args ...string) (string, error) {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	app := core.NewApp()
 	app.Out = &out
 	app.Err = &errOut
 	app.In = strings.NewReader(stdin)
 	app.Timeout = 5 * time.Second
+	app.Confirm = confirm
 
 	cmd := New(app)
 	cmd.SilenceUsage = true
@@ -48,6 +54,41 @@ func runRecordsCmd(t *testing.T, serverURL, stdin string, args ...string) (strin
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
+}
+
+type confirmCall struct {
+	title   string
+	phrase  string
+	details []string
+}
+
+func recordingConfirm(calls *[]confirmCall) core.ConfirmFunc {
+	return func(title, phrase string, details []string) error {
+		*calls = append(*calls, confirmCall{
+			title:   title,
+			phrase:  phrase,
+			details: append([]string(nil), details...),
+		})
+		return nil
+	}
+}
+
+func errorExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var buf bytes.Buffer
+	return core.WriteError(&buf, err)
+}
+
+func requireDetailsContain(t *testing.T, details []string, wants ...string) {
+	t.Helper()
+	joined := strings.Join(details, "\n")
+	for _, want := range wants {
+		if !strings.Contains(joined, want) {
+			t.Errorf("confirmation details missing %q:\n%s", want, joined)
+		}
+	}
 }
 
 func decodeJSONMap(t *testing.T, raw string) map[string]any {
@@ -382,66 +423,217 @@ func TestRecordsUpdateMissingExpectedRevision(t *testing.T) {
 }
 
 func TestRecordsDeleteRequiresConfirmation(t *testing.T) {
-	var requests atomic.Int32
+	var getCount, deleteCount, totalCount atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if r.Method != http.MethodDelete || r.URL.Path != "/api/renovation/v1/projects/p1/records/r1" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
+		totalCount.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"deletedId":"r1"}`)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/renovation/v1/projects/p1/records/r1":
+			getCount.Add(1)
+			_, _ = io.WriteString(w, `{"id":"r1","content":"客厅空鼓","roomName":"客厅","stageName":"水电","attachments":[{"id":"att1"},{"id":"att2"}]}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/renovation/v1/projects/p1/records/r1":
+			deleteCount.Add(1)
+			_, _ = io.WriteString(w, `{"deletedId":"r1"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
 
+	// (a) Non-interactive terminal without a confirm hook must be rejected with exit code 2
+	// and must not send the DELETE (the target GET is allowed).
 	_, err := runRecordsCmd(t, srv.URL, "", "delete", "p1", "r1")
 	ce := requireCoreError(t, err, "confirmation_required", 0)
 	if ce.ExitCode != 2 {
 		t.Fatalf("exit code = %d, want 2", ce.ExitCode)
 	}
-	if requests.Load() != 0 {
-		t.Fatalf("sent %d requests without --yes", requests.Load())
+	if deleteCount.Load() != 0 {
+		t.Fatalf("sent %d DELETE requests without confirmation", deleteCount.Load())
+	}
+	if getCount.Load() != 1 {
+		t.Fatalf("GET count = %d, want 1 before confirmation", getCount.Load())
 	}
 
-	out, err := runRecordsCmd(t, srv.URL, "", "delete", "p1", "r1", "--yes")
+	// (b) --yes is no longer a valid flag: unknown flag, exit code 2, no request sent.
+	before := totalCount.Load()
+	_, err = runRecordsCmd(t, srv.URL, "", "delete", "p1", "r1", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("delete --yes err = %v, want unknown flag", err)
+	}
+	if code := errorExitCode(err); code != 2 {
+		t.Fatalf("delete --yes exit code = %d, want 2", code)
+	}
+	if totalCount.Load() != before {
+		t.Fatalf("delete --yes sent %d requests, want 0", totalCount.Load()-before)
+	}
+
+	// (d) Successful confirmation records title/phrase/details containing target and impact.
+	var calls []confirmCall
+	out, err := runRecordsCmdWithConfirm(t, srv.URL, "", recordingConfirm(&calls), "delete", "p1", "r1")
 	if err != nil {
-		t.Fatalf("delete --yes failed: %v", err)
+		t.Fatalf("delete with confirmation failed: %v", err)
 	}
 	if m := decodeJSONMap(t, out); m["deletedId"] != "r1" {
 		t.Fatalf("unexpected output: %s", out)
 	}
-	if requests.Load() != 1 {
-		t.Fatalf("requests = %d, want 1", requests.Load())
+	if deleteCount.Load() != 1 {
+		t.Fatalf("DELETE requests = %d, want 1", deleteCount.Load())
 	}
+	if len(calls) != 1 {
+		t.Fatalf("confirm calls = %d, want 1", len(calls))
+	}
+	if calls[0].title != "删除现场记录" {
+		t.Fatalf("confirm title = %q, want 删除现场记录", calls[0].title)
+	}
+	if calls[0].phrase != "DELETE" {
+		t.Fatalf("confirm phrase = %q, want DELETE", calls[0].phrase)
+	}
+	requireDetailsContain(t, calls[0].details,
+		"项目: p1",
+		"记录: r1",
+		"客厅空鼓",
+		"房间: 客厅",
+		"阶段: 水电",
+		"附件",
+		"将永久删除该记录及其 2 个附件，不可恢复",
+	)
 }
 
 func TestRecordsDeleteAttachmentRequiresConfirmation(t *testing.T) {
-	var requests atomic.Int32
+	var getCount, deleteCount, totalCount atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		if r.Method != http.MethodDelete || r.URL.Path != "/api/renovation/v1/projects/p1/records/r1/attachments/att1" {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
+		totalCount.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"r1","revision":2}`)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/renovation/v1/projects/p1/records/r1":
+			getCount.Add(1)
+			_, _ = io.WriteString(w, `{"id":"r1","content":"现场照片","attachments":[{"id":"att1","originalName":"site.jpg","fileName":"stored.jpg","sizeBytes":1234},{"id":"att2","originalName":"detail.png","sizeBytes":2048}]}`)
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/renovation/v1/projects/p1/records/r1/attachments/att1":
+			deleteCount.Add(1)
+			_, _ = io.WriteString(w, `{"id":"r1","revision":2}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
 
+	// (a) Non-interactive terminal without a confirm hook must be rejected with exit code 2
+	// and must not send the DELETE (the parent record GET is allowed).
 	_, err := runRecordsCmd(t, srv.URL, "", "delete-attachment", "p1", "r1", "att1")
-	requireCoreError(t, err, "confirmation_required", 0)
-	if requests.Load() != 0 {
-		t.Fatalf("sent %d requests without --yes", requests.Load())
+	ce := requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("exit code = %d, want 2", ce.ExitCode)
+	}
+	if deleteCount.Load() != 0 {
+		t.Fatalf("sent %d DELETE requests without confirmation", deleteCount.Load())
+	}
+	if getCount.Load() != 1 {
+		t.Fatalf("GET count = %d, want 1 before confirmation", getCount.Load())
 	}
 
-	out, err := runRecordsCmd(t, srv.URL, "", "delete-attachment", "p1", "r1", "att1", "--yes")
+	// (b) --yes is no longer a valid flag: unknown flag, exit code 2, no request sent.
+	before := totalCount.Load()
+	_, err = runRecordsCmd(t, srv.URL, "", "delete-attachment", "p1", "r1", "att1", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("delete-attachment --yes err = %v, want unknown flag", err)
+	}
+	if code := errorExitCode(err); code != 2 {
+		t.Fatalf("delete-attachment --yes exit code = %d, want 2", code)
+	}
+	if totalCount.Load() != before {
+		t.Fatalf("delete-attachment --yes sent %d requests, want 0", totalCount.Load()-before)
+	}
+
+	// (d) Successful confirmation records title/phrase/details containing target and impact.
+	var calls []confirmCall
+	out, err := runRecordsCmdWithConfirm(t, srv.URL, "", recordingConfirm(&calls),
+		"delete-attachment", "p1", "r1", "att1")
 	if err != nil {
-		t.Fatalf("delete-attachment --yes failed: %v", err)
+		t.Fatalf("delete-attachment with confirmation failed: %v", err)
 	}
 	if m := decodeJSONMap(t, out); m["id"] != "r1" {
 		t.Fatalf("unexpected output: %s", out)
 	}
-	if requests.Load() != 1 {
-		t.Fatalf("requests = %d, want 1", requests.Load())
+	if deleteCount.Load() != 1 {
+		t.Fatalf("DELETE requests = %d, want 1", deleteCount.Load())
 	}
+	if len(calls) != 1 {
+		t.Fatalf("confirm calls = %d, want 1", len(calls))
+	}
+	if calls[0].title != "删除记录附件" {
+		t.Fatalf("confirm title = %q, want 删除记录附件", calls[0].title)
+	}
+	if calls[0].phrase != "DELETE" {
+		t.Fatalf("confirm phrase = %q, want DELETE", calls[0].phrase)
+	}
+	requireDetailsContain(t, calls[0].details,
+		"项目: p1",
+		"记录: r1",
+		"附件: att1",
+		"文件名: site.jpg",
+		"1234",
+		"将永久删除该附件，不可恢复，记录修订号递增",
+	)
+}
+
+func TestRecordsDeleteDryRunSkipsGetAndConfirm(t *testing.T) {
+	t.Run("delete", func(t *testing.T) {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
+		}))
+		defer srv.Close()
+
+		out, err := runRecordsCmd(t, srv.URL, "", "delete", "p1", "r1", "--dry-run")
+		if !errors.Is(err, core.ErrDryRun) {
+			t.Fatalf("expected core.ErrDryRun, got %v", err)
+		}
+		if requests.Load() != 0 {
+			t.Fatalf("dry-run sent %d requests, want 0", requests.Load())
+		}
+		m := decodeJSONMap(t, out)
+		if dry, _ := m["dryRun"].(bool); !dry {
+			t.Fatalf("dry-run output not dryRun: %s", out)
+		}
+		if m["method"] != http.MethodDelete {
+			t.Fatalf("dry-run method = %v, want DELETE", m["method"])
+		}
+		if url, _ := m["url"].(string); !strings.HasSuffix(url, "/api/renovation/v1/projects/p1/records/r1") {
+			t.Fatalf("dry-run url = %q", url)
+		}
+	})
+
+	t.Run("delete-attachment", func(t *testing.T) {
+		var requests atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{}`)
+		}))
+		defer srv.Close()
+
+		out, err := runRecordsCmd(t, srv.URL, "", "delete-attachment", "p1", "r1", "att1", "--dry-run")
+		if !errors.Is(err, core.ErrDryRun) {
+			t.Fatalf("expected core.ErrDryRun, got %v", err)
+		}
+		if requests.Load() != 0 {
+			t.Fatalf("dry-run sent %d requests, want 0", requests.Load())
+		}
+		m := decodeJSONMap(t, out)
+		if dry, _ := m["dryRun"].(bool); !dry {
+			t.Fatalf("dry-run output not dryRun: %s", out)
+		}
+		if m["method"] != http.MethodDelete {
+			t.Fatalf("dry-run method = %v, want DELETE", m["method"])
+		}
+		if url, _ := m["url"].(string); !strings.HasSuffix(url, "/api/renovation/v1/projects/p1/records/r1/attachments/att1") {
+			t.Fatalf("dry-run url = %q", url)
+		}
+	})
 }
 
 func TestRecordsAddAttachmentsRequiresFile(t *testing.T) {

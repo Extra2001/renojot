@@ -60,13 +60,70 @@ func (c *capture) last() recordedReq {
 	return c.reqs[len(c.reqs)-1]
 }
 
-func setup(t *testing.T, serverURL, input string) (*core.App, *cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+func (c *capture) snapshot() []recordedReq {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]recordedReq, len(c.reqs))
+	copy(out, c.reqs)
+	return out
+}
+
+func (c *capture) hasMethod(method string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.reqs {
+		if r.method == method {
+			return true
+		}
+	}
+	return false
+}
+
+type confirmCall struct {
+	title   string
+	phrase  string
+	details []string
+}
+
+type confirmRecorder struct {
+	mu    sync.Mutex
+	calls []confirmCall
+}
+
+func (r *confirmRecorder) confirm(title, phrase string, details []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, confirmCall{
+		title:   title,
+		phrase:  phrase,
+		details: append([]string(nil), details...),
+	})
+	return nil
+}
+
+func (r *confirmRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
+}
+
+func (r *confirmRecorder) last() confirmCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.calls) == 0 {
+		return confirmCall{}
+	}
+	return r.calls[len(r.calls)-1]
+}
+
+func setupWithConfirm(t *testing.T, serverURL, input string, confirm core.ConfirmFunc) (*core.App, *cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	app := core.NewApp()
 	var out, errOut bytes.Buffer
 	app.Out = &out
 	app.Err = &errOut
 	app.In = strings.NewReader(input)
+	app.Confirm = confirm
 	cmd := New(app)
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = true
@@ -77,6 +134,13 @@ func setup(t *testing.T, serverURL, input string) (*core.App, *cobra.Command, *b
 	}
 	app.ConfigPath = cfgPath
 	return app, cmd, &out, &errOut
+}
+
+func setup(t *testing.T, serverURL, input string) (*core.App, *cobra.Command, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	return setupWithConfirm(t, serverURL, input, func(title, phrase string, details []string) error {
+		return nil
+	})
 }
 
 func run(t *testing.T, cmd *cobra.Command, args ...string) error {
@@ -94,6 +158,35 @@ func jsonCaptureServer(t *testing.T, cap *capture, status int, response string) 
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, response)
 	}))
+}
+
+func jsonMethodServer(t *testing.T, cap *capture, responses map[string]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		cap.add(r, body)
+		resp, ok := responses[r.Method+" "+r.URL.Path]
+		if !ok {
+			resp, ok = responses[r.Method]
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"not_found","message":"未配置测试响应"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, resp)
+	}))
+}
+
+func requireDetailsContain(t *testing.T, details []string, want string) {
+	t.Helper()
+	joined := strings.Join(details, "\n")
+	if !strings.Contains(joined, want) {
+		t.Fatalf("确认详情缺少 %q，实际: %v", want, details)
+	}
 }
 
 func decodeJSONMap(t *testing.T, raw []byte) map[string]any {
@@ -207,7 +300,7 @@ func TestCreateItemChangedSemantics(t *testing.T) {
 	if v, ok := body["excludeFromPlan"]; !ok || v != false {
 		t.Fatalf("excludeFromPlan 应显式发送 false，实际 ok=%v v=%v", ok, v)
 	}
-	for _, key := range []string{"quantity", "source", "progress", "category", "confirmedTotalCents", "notes"} {
+	for _, key := range []string{"quantity", "source", "progress", "category", "confirmedTotalCents", "notes", "clientOpId"} {
 		if _, ok := body[key]; ok {
 			t.Fatalf("未显式传入的字段 %s 不应发送: %s", key, string(req.body))
 		}
@@ -342,7 +435,7 @@ func TestCandidateCreateDimensions(t *testing.T) {
 	if got := numberString(t, body["minClearanceHeightMm"]); got != "700" {
 		t.Fatalf("minClearanceHeightMm = %s", got)
 	}
-	for _, key := range []string{"bodyHeightMm", "minClearanceWidthMm", "clearDimensions", "brand"} {
+	for _, key := range []string{"bodyHeightMm", "minClearanceWidthMm", "clearDimensions", "brand", "infoSource", "infoQueriedAt", "infoVerified"} {
 		if _, ok := body[key]; ok {
 			t.Fatalf("未传入字段 %s 不应发送: %s", key, string(req.body))
 		}
@@ -605,34 +698,499 @@ func TestImportMissingFileFlag(t *testing.T) {
 	}
 }
 
-func TestDeleteRequiresConfirm(t *testing.T) {
+const sampleItemDetail = `{
+  "id": "i1",
+  "name": "冰箱",
+  "roomName": "厨房",
+  "category": "电器",
+  "selectedCandidateId": "c1",
+  "candidates": [
+    {
+      "id": "c1",
+      "brand": "示例",
+      "modelName": "X1",
+      "quotes": [
+        {"id": "q1", "priceCents": 129900, "channel": "官方旗舰店", "quotedDate": "2026-01-02"},
+        {"id": "q2", "priceCents": 119900}
+      ],
+      "linkedRecords": [{"linkId": "l2"}]
+    }
+  ],
+  "handoffs": [{"id": "h1"}, {"id": "h2"}],
+  "linkedRecords": [{"linkId": "l1"}],
+  "transactions": [{"id": "t1"}, {"id": "t2"}]
+}`
+
+func TestDestructiveCommandsNonInteractiveRejected(t *testing.T) {
+	cases := []struct {
+		name        string
+		args        []string
+		expectsItem bool
+	}{
+		{"items delete", []string{"delete", "p1", "i1"}, true},
+		{"candidate delete", []string{"candidate", "delete", "p1", "i1", "c1"}, true},
+		{"quote delete", []string{"quote", "delete", "p1", "i1", "c1", "q1"}, true},
+		{"link delete", []string{"link", "delete", "p1", "l1"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := &capture{}
+			srv := jsonMethodServer(t, cap, map[string]string{
+				"GET /api/renovation/v1/projects/p1/items/i1": sampleItemDetail,
+				"DELETE": `{"deletedId":"x"}`,
+			})
+			defer srv.Close()
+
+			// 不提供 Confirm hook，且 stdin 不是真实终端：应由 core 拒绝确认。
+			_, cmd, _, _ := setupWithConfirm(t, srv.URL, "", nil)
+			err := run(t, cmd, tc.args...)
+			ce := requireCoreError(t, err, "confirmation_required")
+			if ce.ExitCode != 2 {
+				t.Fatalf("ExitCode = %d，期望 2", ce.ExitCode)
+			}
+			if cap.hasMethod(http.MethodDelete) {
+				t.Fatalf("未确认不应发送 DELETE 请求: %+v", cap.snapshot())
+			}
+			if tc.expectsItem {
+				reqs := cap.snapshot()
+				if len(reqs) != 1 || reqs[0].method != http.MethodGet || reqs[0].path != "/api/renovation/v1/projects/p1/items/i1" {
+					t.Fatalf("应只发生目标详情 GET，实际: %+v", reqs)
+				}
+			} else if cap.count() != 0 {
+				t.Fatalf("link delete 在确认前不应发请求，实际 %d 次", cap.count())
+			}
+		})
+	}
+}
+
+func TestDestructiveCommandsRejectYesFlag(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"items delete", []string{"delete", "p1", "i1"}},
+		{"candidate delete", []string{"candidate", "delete", "p1", "i1", "c1"}},
+		{"quote delete", []string{"quote", "delete", "p1", "i1", "c1", "q1"}},
+		{"link delete", []string{"link", "delete", "p1", "l1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := &capture{}
+			srv := jsonCaptureServer(t, cap, http.StatusOK, `{"deletedId":"x"}`)
+			defer srv.Close()
+
+			_, cmd, _, _ := setup(t, srv.URL, "")
+			args := append(append([]string(nil), tc.args...), "--yes")
+			err := run(t, cmd, args...)
+			if err == nil {
+				t.Fatalf("--yes 应被拒绝为未知参数")
+			}
+			if !strings.Contains(err.Error(), "unknown flag: --yes") {
+				t.Fatalf("错误 = %v，期望未知参数 --yes", err)
+			}
+			if cap.count() != 0 {
+				t.Fatalf("--yes 被拒绝时不应发请求，实际 %d 次", cap.count())
+			}
+		})
+	}
+}
+
+func TestDryRunDestructiveCommandsPreview(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		path string
+	}{
+		{"items delete", []string{"delete", "p1", "i1"}, "/api/renovation/v1/projects/p1/items/i1"},
+		{"candidate delete", []string{"candidate", "delete", "p1", "i1", "c1"}, "/api/renovation/v1/projects/p1/items/i1/candidates/c1"},
+		{"quote delete", []string{"quote", "delete", "p1", "i1", "c1", "q1"}, "/api/renovation/v1/projects/p1/items/i1/candidates/c1/quotes/q1"},
+		{"link delete", []string{"link", "delete", "p1", "l1"}, "/api/renovation/v1/projects/p1/record-links/l1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := &capture{}
+			srv := jsonCaptureServer(t, cap, http.StatusOK, `{"deletedId":"x"}`)
+			defer srv.Close()
+
+			rec := &confirmRecorder{}
+			_, cmd, out, _ := setupWithConfirm(t, srv.URL, "", rec.confirm)
+			args := append(append([]string(nil), tc.args...), "--dry-run")
+			err := run(t, cmd, args...)
+			if !errors.Is(err, core.ErrDryRun) {
+				t.Fatalf("期望 core.ErrDryRun，实际 %v", err)
+			}
+			if cap.count() != 0 {
+				t.Fatalf("--dry-run 不应发请求，实际 %d 次", cap.count())
+			}
+			if rec.count() != 0 {
+				t.Fatalf("--dry-run 不应触发人工确认，实际调用 %d 次", rec.count())
+			}
+			m := decodeJSONMap(t, out.Bytes())
+			if m["dryRun"] != true || m["method"] != http.MethodDelete {
+				t.Fatalf("dry-run 输出不正确: %s", out.String())
+			}
+			url, _ := m["url"].(string)
+			if !strings.HasSuffix(url, tc.path) {
+				t.Fatalf("dry-run url = %q，期望以 %q 结尾", url, tc.path)
+			}
+		})
+	}
+}
+
+func TestItemDeleteConfirmationDetails(t *testing.T) {
 	cap := &capture{}
-	srv := jsonCaptureServer(t, cap, http.StatusOK, `{"deletedId":"i1"}`)
+	srv := jsonMethodServer(t, cap, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1":    sampleItemDetail,
+		"DELETE /api/renovation/v1/projects/p1/items/i1": `{"deletedId":"i1"}`,
+	})
 	defer srv.Close()
 
-	_, cmd, _, _ := setup(t, srv.URL, "")
-	err := run(t, cmd, "delete", "p1", "i1")
-	ce := requireCoreError(t, err, "confirmation_required")
-	if ce.ExitCode != 2 {
-		t.Fatalf("ExitCode = %d", ce.ExitCode)
+	rec := &confirmRecorder{}
+	_, cmd, out, _ := setupWithConfirm(t, srv.URL, "", rec.confirm)
+	if err := run(t, cmd, "delete", "p1", "i1"); err != nil {
+		t.Fatalf("删除物品失败: %v", err)
 	}
-	if cap.count() != 0 {
-		t.Fatalf("未确认不应发请求，实际 %d 次", cap.count())
+	reqs := cap.snapshot()
+	if len(reqs) != 2 || reqs[0].method != http.MethodGet || reqs[1].method != http.MethodDelete {
+		t.Fatalf("应先 GET 详情再 DELETE，实际: %+v", reqs)
 	}
-
-	_, cmd2, out, _ := setup(t, srv.URL, "")
-	if err := run(t, cmd2, "delete", "p1", "i1", "--yes"); err != nil {
-		t.Fatalf("带 --yes 删除失败: %v", err)
+	if reqs[0].path != "/api/renovation/v1/projects/p1/items/i1" || reqs[1].path != "/api/renovation/v1/projects/p1/items/i1" {
+		t.Fatalf("请求路径不正确: %+v", reqs)
 	}
-	req := cap.last()
-	if req.method != http.MethodDelete || req.path != "/api/renovation/v1/projects/p1/items/i1" {
-		t.Fatalf("请求 = %s %s", req.method, req.path)
+	if rec.count() != 1 {
+		t.Fatalf("确认调用次数 = %d，期望 1", rec.count())
 	}
-	if cap.count() != 1 {
-		t.Fatalf("请求次数 = %d", cap.count())
+	call := rec.last()
+	if call.title != "删除物品" || call.phrase != "DELETE" {
+		t.Fatalf("确认标题/短语 = %q/%q", call.title, call.phrase)
+	}
+	for _, want := range []string{
+		"项目: p1",
+		"冰箱",
+		"房间: 厨房",
+		"类别: 电器",
+		"候选型号: 1 个",
+		"交底记录: 2 条",
+		"关联记录: 1 条",
+		"流水记录: 2 条",
+		"将永久删除该物品及其候选型号、报价、交底、关联记录，不可恢复",
+	} {
+		requireDetailsContain(t, call.details, want)
 	}
 	if m := decodeJSONMap(t, out.Bytes()); m["deletedId"] != "i1" {
 		t.Fatalf("响应不正确: %s", out.String())
+	}
+}
+
+func TestItemDeleteConfirmDeniedNoDelete(t *testing.T) {
+	cap := &capture{}
+	srv := jsonMethodServer(t, cap, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1":    sampleItemDetail,
+		"DELETE /api/renovation/v1/projects/p1/items/i1": `{"deletedId":"i1"}`,
+	})
+	defer srv.Close()
+
+	denied := func(title, phrase string, details []string) error {
+		return core.UsageError("confirmation_denied", "已取消操作")
+	}
+	_, cmd, _, _ := setupWithConfirm(t, srv.URL, "", denied)
+	err := run(t, cmd, "delete", "p1", "i1")
+	requireCoreError(t, err, "confirmation_denied")
+	if cap.hasMethod(http.MethodDelete) {
+		t.Fatalf("确认被拒后不应发送 DELETE: %+v", cap.snapshot())
+	}
+}
+
+func TestCandidateDeleteConfirmationDetails(t *testing.T) {
+	cap := &capture{}
+	srv := jsonMethodServer(t, cap, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1":                  sampleItemDetail,
+		"DELETE /api/renovation/v1/projects/p1/items/i1/candidates/c1": `{"deletedId":"c1"}`,
+	})
+	defer srv.Close()
+
+	rec := &confirmRecorder{}
+	_, cmd, out, _ := setupWithConfirm(t, srv.URL, "", rec.confirm)
+	if err := run(t, cmd, "candidate", "delete", "p1", "i1", "c1"); err != nil {
+		t.Fatalf("删除候选型号失败: %v", err)
+	}
+	reqs := cap.snapshot()
+	if len(reqs) != 2 || reqs[0].method != http.MethodGet || reqs[1].method != http.MethodDelete {
+		t.Fatalf("应先 GET 详情再 DELETE，实际: %+v", reqs)
+	}
+	if reqs[1].path != "/api/renovation/v1/projects/p1/items/i1/candidates/c1" {
+		t.Fatalf("DELETE 路径 = %q", reqs[1].path)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("确认调用次数 = %d，期望 1", rec.count())
+	}
+	call := rec.last()
+	if call.title != "删除候选型号" || call.phrase != "DELETE" {
+		t.Fatalf("确认标题/短语 = %q/%q", call.title, call.phrase)
+	}
+	for _, want := range []string{
+		"项目: p1",
+		"冰箱",
+		"候选型号: 示例 X1 (c1)",
+		"报价: 2 条",
+		"关联记录: 1 条",
+		"是否已选定: 是",
+		"清空物品选择",
+		"永久删除该候选型号及其报价、关联记录，不可恢复",
+	} {
+		requireDetailsContain(t, call.details, want)
+	}
+	if m := decodeJSONMap(t, out.Bytes()); m["deletedId"] != "c1" {
+		t.Fatalf("响应不正确: %s", out.String())
+	}
+
+	// 候选不存在时返回 not_found 且不发送 DELETE
+	cap2 := &capture{}
+	srv2 := jsonMethodServer(t, cap2, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1": sampleItemDetail,
+		"DELETE": `{"deletedId":"x"}`,
+	})
+	defer srv2.Close()
+	rec2 := &confirmRecorder{}
+	_, cmd2, _, _ := setupWithConfirm(t, srv2.URL, "", rec2.confirm)
+	err := run(t, cmd2, "candidate", "delete", "p1", "i1", "c_missing")
+	ce := requireCoreError(t, err, "not_found")
+	if !strings.Contains(ce.Message, "候选型号") {
+		t.Fatalf("Message = %q", ce.Message)
+	}
+	if cap2.hasMethod(http.MethodDelete) {
+		t.Fatalf("找不到候选时不应发送 DELETE")
+	}
+	if rec2.count() != 0 {
+		t.Fatalf("找不到候选时不应触发确认")
+	}
+}
+
+func TestQuoteDeleteConfirmationDetails(t *testing.T) {
+	cap := &capture{}
+	srv := jsonMethodServer(t, cap, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1":                            sampleItemDetail,
+		"DELETE /api/renovation/v1/projects/p1/items/i1/candidates/c1/quotes/q1": `{"deletedId":"q1"}`,
+	})
+	defer srv.Close()
+
+	rec := &confirmRecorder{}
+	_, cmd, out, _ := setupWithConfirm(t, srv.URL, "", rec.confirm)
+	if err := run(t, cmd, "quote", "delete", "p1", "i1", "c1", "q1"); err != nil {
+		t.Fatalf("删除报价失败: %v", err)
+	}
+	reqs := cap.snapshot()
+	if len(reqs) != 2 || reqs[0].method != http.MethodGet || reqs[1].method != http.MethodDelete {
+		t.Fatalf("应先 GET 详情再 DELETE，实际: %+v", reqs)
+	}
+	if reqs[1].path != "/api/renovation/v1/projects/p1/items/i1/candidates/c1/quotes/q1" {
+		t.Fatalf("DELETE 路径 = %q", reqs[1].path)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("确认调用次数 = %d，期望 1", rec.count())
+	}
+	call := rec.last()
+	if call.title != "删除报价" || call.phrase != "DELETE" {
+		t.Fatalf("确认标题/短语 = %q/%q", call.title, call.phrase)
+	}
+	for _, want := range []string{
+		"项目: p1",
+		"冰箱",
+		"候选型号: X1",
+		"报价: q1",
+		"金额: 129900 分",
+		"渠道: 官方旗舰店",
+		"日期: 2026-01-02",
+		"永久删除该报价，不可恢复",
+	} {
+		requireDetailsContain(t, call.details, want)
+	}
+	if m := decodeJSONMap(t, out.Bytes()); m["deletedId"] != "q1" {
+		t.Fatalf("响应不正确: %s", out.String())
+	}
+
+	// 报价不存在时返回 not_found 且不发送 DELETE
+	cap2 := &capture{}
+	srv2 := jsonMethodServer(t, cap2, map[string]string{
+		"GET /api/renovation/v1/projects/p1/items/i1": sampleItemDetail,
+		"DELETE": `{"deletedId":"x"}`,
+	})
+	defer srv2.Close()
+	rec2 := &confirmRecorder{}
+	_, cmd2, _, _ := setupWithConfirm(t, srv2.URL, "", rec2.confirm)
+	err := run(t, cmd2, "quote", "delete", "p1", "i1", "c1", "q_missing")
+	ce := requireCoreError(t, err, "not_found")
+	if !strings.Contains(ce.Message, "报价") {
+		t.Fatalf("Message = %q", ce.Message)
+	}
+	if cap2.hasMethod(http.MethodDelete) {
+		t.Fatalf("找不到报价时不应发送 DELETE")
+	}
+	if rec2.count() != 0 {
+		t.Fatalf("找不到报价时不应触发确认")
+	}
+}
+
+func TestLinkDeleteConfirmationDetails(t *testing.T) {
+	cap := &capture{}
+	srv := jsonMethodServer(t, cap, map[string]string{
+		"DELETE /api/renovation/v1/projects/p1/record-links/l1": `{"deletedId":"l1"}`,
+	})
+	defer srv.Close()
+
+	rec := &confirmRecorder{}
+	_, cmd, out, _ := setupWithConfirm(t, srv.URL, "", rec.confirm)
+	if err := run(t, cmd, "link", "delete", "p1", "l1"); err != nil {
+		t.Fatalf("删除关联失败: %v", err)
+	}
+	reqs := cap.snapshot()
+	if len(reqs) != 1 || reqs[0].method != http.MethodDelete || reqs[0].path != "/api/renovation/v1/projects/p1/record-links/l1" {
+		t.Fatalf("link delete 应只发送 DELETE，实际: %+v", reqs)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("确认调用次数 = %d，期望 1", rec.count())
+	}
+	call := rec.last()
+	if call.title != "删除记录关联" || call.phrase != "DELETE" {
+		t.Fatalf("确认标题/短语 = %q/%q", call.title, call.phrase)
+	}
+	for _, want := range []string{
+		"项目: p1",
+		"关联: l1",
+		"将删除现场记录与物品或候选型号的关联，不可恢复",
+	} {
+		requireDetailsContain(t, call.details, want)
+	}
+	if m := decodeJSONMap(t, out.Bytes()); m["deletedId"] != "l1" {
+		t.Fatalf("响应不正确: %s", out.String())
+	}
+}
+
+func TestCandidateInfoFields(t *testing.T) {
+	// create：显式发送 info 字段，包括显式 false
+	cap := &capture{}
+	srv := jsonCaptureServer(t, cap, http.StatusCreated, `{"id":"c1"}`)
+	defer srv.Close()
+	_, cmd, _, _ := setup(t, srv.URL, "")
+	err := run(t, cmd, "candidate", "create", "p1", "i1",
+		"--model-name", "X1",
+		"--info-source", "官网",
+		"--info-queried-at", "2026-01-02",
+		"--info-verified=false")
+	if err != nil {
+		t.Fatalf("candidate create 失败: %v", err)
+	}
+	body := decodeBodyMap(t, cap.last().body)
+	if body["infoSource"] != "官网" || body["infoQueriedAt"] != "2026-01-02" {
+		t.Fatalf("info 字段不正确: %s", string(cap.last().body))
+	}
+	if v, ok := body["infoVerified"]; !ok || v != false {
+		t.Fatalf("infoVerified 应显式发送 false，实际 ok=%v v=%v", ok, v)
+	}
+
+	// update：显式 true
+	cap2 := &capture{}
+	srv2 := jsonCaptureServer(t, cap2, http.StatusOK, `{"id":"c1"}`)
+	defer srv2.Close()
+	_, cmd2, _, _ := setup(t, srv2.URL, "")
+	if err := run(t, cmd2, "candidate", "update", "p1", "i1", "c1",
+		"--expected-revision", "2",
+		"--info-source", "门店",
+		"--info-queried-at", "2026-01-02T10:00:00Z",
+		"--info-verified"); err != nil {
+		t.Fatalf("candidate update 失败: %v", err)
+	}
+	body = decodeBodyMap(t, cap2.last().body)
+	if body["infoSource"] != "门店" || body["infoQueriedAt"] != "2026-01-02T10:00:00Z" {
+		t.Fatalf("update info 字段不正确: %s", string(cap2.last().body))
+	}
+	if v, ok := body["infoVerified"]; !ok || v != true {
+		t.Fatalf("infoVerified 应发送 true，实际 ok=%v v=%v", ok, v)
+	}
+
+	// update：显式 false，且未传入的 info 字段不发送
+	cap3 := &capture{}
+	srv3 := jsonCaptureServer(t, cap3, http.StatusOK, `{"id":"c1"}`)
+	defer srv3.Close()
+	_, cmd3, _, _ := setup(t, srv3.URL, "")
+	if err := run(t, cmd3, "candidate", "update", "p1", "i1", "c1",
+		"--expected-revision", "3",
+		"--info-verified=false"); err != nil {
+		t.Fatalf("candidate update info false 失败: %v", err)
+	}
+	body = decodeBodyMap(t, cap3.last().body)
+	if v, ok := body["infoVerified"]; !ok || v != false {
+		t.Fatalf("update infoVerified 应显式 false，实际 ok=%v v=%v", ok, v)
+	}
+	for _, key := range []string{"infoSource", "infoQueriedAt"} {
+		if _, ok := body[key]; ok {
+			t.Fatalf("未传入字段 %s 不应发送: %s", key, string(cap3.last().body))
+		}
+	}
+}
+
+func TestCreateItemClientOpID(t *testing.T) {
+	cap := &capture{}
+	srv := jsonCaptureServer(t, cap, http.StatusCreated, `{"id":"i1"}`)
+	defer srv.Close()
+	_, cmd, _, _ := setup(t, srv.URL, "")
+	if err := run(t, cmd, "create", "p1", "--name", "冰箱", "--client-op-id", "op_abc"); err != nil {
+		t.Fatalf("create 失败: %v", err)
+	}
+	body := decodeBodyMap(t, cap.last().body)
+	if body["clientOpId"] != "op_abc" {
+		t.Fatalf("clientOpId = %v，请求体: %s", body["clientOpId"], string(cap.last().body))
+	}
+}
+
+func TestDestructiveAndEnumMetadata(t *testing.T) {
+	root := New(core.NewApp())
+	for _, tc := range []struct {
+		path   []string
+		phrase string
+	}{
+		{[]string{"delete"}, "DELETE"},
+		{[]string{"candidate", "delete"}, "DELETE"},
+		{[]string{"quote", "delete"}, "DELETE"},
+		{[]string{"link", "delete"}, "DELETE"},
+	} {
+		cmd, _, err := root.Find(tc.path)
+		if err != nil {
+			t.Fatalf("查找命令 %v 失败: %v", tc.path, err)
+		}
+		if cmd.Annotations["renojot_permission"] != "confirm" || cmd.Annotations["renojot_confirm_phrase"] != tc.phrase {
+			t.Fatalf("%v 元数据不正确: %#v", tc.path, cmd.Annotations)
+		}
+		if strings.Contains(cmd.Long, "--yes") || strings.Contains(cmd.Example, "--yes") {
+			t.Fatalf("%v 帮助文本仍包含 --yes", tc.path)
+		}
+	}
+
+	for _, tc := range []struct {
+		path   []string
+		flag   string
+		values string
+	}{
+		{[]string{"create"}, "source", "self_buy,package,custom,existing,gift"},
+		{[]string{"create"}, "progress", "researching,comparing,decided,ordered,delivered,installed,accepted"},
+		{[]string{"create"}, "plan-status", "active,paused,reserved,cancelled"},
+		{[]string{"update"}, "source", "self_buy,package,custom,existing,gift"},
+		{[]string{"update"}, "progress", "researching,comparing,decided,ordered,delivered,installed,accepted"},
+		{[]string{"update"}, "plan-status", "active,paused,reserved,cancelled"},
+		{[]string{"handoff", "update"}, "action", "mark_sent,mark_confirmed"},
+		{[]string{"link", "create"}, "target-type", "item,candidate"},
+	} {
+		cmd, _, err := root.Find(tc.path)
+		if err != nil {
+			t.Fatalf("查找命令 %v 失败: %v", tc.path, err)
+		}
+		f := cmd.Flags().Lookup(tc.flag)
+		if f == nil {
+			t.Fatalf("%v 缺少参数 --%s", tc.path, tc.flag)
+		}
+		if got := strings.Join(f.Annotations["renojot_enum"], ","); got != tc.values {
+			t.Fatalf("%v --%s 枚举 = %q，期望 %q", tc.path, tc.flag, got, tc.values)
+		}
 	}
 }
 

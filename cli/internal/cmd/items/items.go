@@ -1,6 +1,7 @@
 package items
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -80,7 +81,7 @@ func newGetCmd(app *core.App) *cobra.Command {
 }
 
 func newCreateCmd(app *core.App) *cobra.Command {
-	var name, category, room, source, progress, planStatus, notes string
+	var name, category, room, source, progress, planStatus, notes, clientOpID string
 	var quantity int
 	var budgetCents, confirmedTotalCents int64
 	var excludeFromPlan bool
@@ -88,12 +89,14 @@ func newCreateCmd(app *core.App) *cobra.Command {
 		Use:   "create <project-id>",
 		Short: "新增采购物品",
 		Long: "在项目下新增采购物品。金额使用人民币整数分；--budget-cents 0 表示免费（仅显式传入时发送）。\n" +
+			"--client-op-id 为客户端幂等操作 id（仅显式传入时发送）；重复提交同一 id 时服务端去重，不会重复创建物品。\n" +
 			"来源 --source：self_buy（自购，默认）/ package（装修套餐）/ custom（定制提供）/ existing（已有利旧）/ gift（赠送）；\n" +
 			"进度 --progress：researching（待研究，默认）/ comparing（选型中）/ decided（已确定）/ ordered（已下单）/ delivered（已到货）/ installed（已安装）/ accepted（已验收）；\n" +
 			"计划状态 --plan-status：active（进行中，默认）/ paused（暂缓）/ reserved（仅预留）/ cancelled（取消）。",
 		Args: core.ExactArgs(1),
 		Example: "  renojot items create p_123 --name 冰箱 --room 厨房 --category 电器 --budget-cents 500000\n" +
-			"  renojot items create p_123 --name 赠品 --budget-cents 0 --exclude-from-plan",
+			"  renojot items create p_123 --name 赠品 --budget-cents 0 --exclude-from-plan\n" +
+			"  renojot items create p_123 --name 洗碗机 --client-op-id op_123（幂等，重复提交不会重复创建）",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := core.RequireFlags(cmd, "name"); err != nil {
 				return err
@@ -108,6 +111,7 @@ func newCreateCmd(app *core.App) *cobra.Command {
 			core.SetIfChanged(cmd, body, "budget-cents", "budgetCents", budgetCents)
 			core.SetIfChanged(cmd, body, "confirmed-total-cents", "confirmedTotalCents", confirmedTotalCents)
 			core.SetIfChanged(cmd, body, "exclude-from-plan", "excludeFromPlan", excludeFromPlan)
+			core.SetIfChanged(cmd, body, "client-op-id", "clientOpId", clientOpID)
 			core.SetIfChanged(cmd, body, "notes", "notes", notes)
 			data, err := app.DoJSON(http.MethodPost, core.APIPath("projects", args[0], "items"), body)
 			if err != nil {
@@ -126,7 +130,11 @@ func newCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().Int64Var(&budgetCents, "budget-cents", 0, "预算金额，人民币整数分（选填；0 合法表示免费）")
 	cmd.Flags().Int64Var(&confirmedTotalCents, "confirmed-total-cents", 0, "成交总额，人民币整数分（选填）")
 	cmd.Flags().BoolVar(&excludeFromPlan, "exclude-from-plan", false, "不计入采购计划（选填）")
+	cmd.Flags().StringVar(&clientOpID, "client-op-id", "", "客户端幂等操作 id（选填；重复提交同一 id 时服务端不重复创建）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填）")
+	core.EnumFlag(cmd, "source", "self_buy", "package", "custom", "existing", "gift")
+	core.EnumFlag(cmd, "progress", "researching", "comparing", "decided", "ordered", "delivered", "installed", "accepted")
+	core.EnumFlag(cmd, "plan-status", "active", "paused", "reserved", "cancelled")
 	return cmd
 }
 
@@ -204,26 +212,105 @@ func newUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().BoolVar(&recordFullPayment, "record-full-payment", false, "按成交总额记录一笔全款支出（选填，需成交总额大于 0）")
 	cmd.Flags().StringVar(&paymentClientOpID, "payment-client-op-id", "", "付款幂等操作 id（选填，与 --record-full-payment 配合避免重复入账）")
 	cmd.Flags().StringVar(&paymentNote, "payment-note", "", "付款备注（选填）")
+	core.EnumFlag(cmd, "source", "self_buy", "package", "custom", "existing", "gift")
+	core.EnumFlag(cmd, "progress", "researching", "comparing", "decided", "ordered", "delivered", "installed", "accepted")
+	core.EnumFlag(cmd, "plan-status", "active", "paused", "reserved", "cancelled")
 	return cmd
 }
 
 func newDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <item-id>",
 		Short: "删除采购物品",
-		Long:  "永久删除物品及其候选型号、相关记录关联；需要 --yes 确认，不可撤销。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot items delete p_123 it_456 --yes\n" +
+		Long: "永久删除物品及其候选型号、报价、交底与关联记录，不可恢复。\n" +
+			"执行前会在交互式终端展示将删除的物品详情并要求输入 DELETE 确认；" +
+			"--dry-run 仅预览将发送的删除请求，不访问详情、不执行删除且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot items delete p_123 it_456\n" +
 			"  renojot items delete p_123 it_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除物品"); err != nil {
-				return err
+			projectID, itemID := args[0], args[1]
+			if !app.DryRun {
+				detail, err := app.DoJSON(http.MethodGet, core.APIPath("projects", projectID, "items", itemID), nil)
+				if err != nil {
+					return err
+				}
+				detailMap, _ := detail.(map[string]any)
+				if detailMap == nil {
+					detailMap = map[string]any{}
+				}
+				details := []string{
+					"项目: " + projectID,
+					"物品: " + itemLabel(detailMap, itemID),
+				}
+				if room := core.StringValue(detailMap, "roomName"); room != "" {
+					details = append(details, "房间: "+room)
+				}
+				if category := core.StringValue(detailMap, "category"); category != "" {
+					details = append(details, "类别: "+category)
+				}
+				candidates, _ := countListField(detailMap, "candidates")
+				handoffs, _ := countListField(detailMap, "handoffs")
+				linkedRecords, _ := countListField(detailMap, "linkedRecords")
+				details = append(details,
+					fmt.Sprintf("候选型号: %d 个", candidates),
+					fmt.Sprintf("交底记录: %d 条", handoffs),
+					fmt.Sprintf("关联记录: %d 条", linkedRecords),
+				)
+				if transactions, ok := countListField(detailMap, "transactions"); ok {
+					details = append(details, fmt.Sprintf("流水记录: %d 条", transactions))
+				}
+				details = append(details, "影响: 将永久删除该物品及其候选型号、报价、交底、关联记录，不可恢复")
+				if err := app.RequireHumanConfirm("删除物品", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "items", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "items", itemID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
+}
+
+// countListField returns the length of an array-valued JSON field and whether it was present.
+func countListField(m map[string]any, key string) (int, bool) {
+	v, ok := m[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return 0, false
+	}
+	return len(arr), true
+}
+
+// itemLabel renders an item name with a parenthesized id for confirmation details.
+func itemLabel(m map[string]any, fallbackID string) string {
+	name := core.StringValue(m, "name")
+	if name == "" {
+		return fallbackID
+	}
+	if fallbackID == "" {
+		return name
+	}
+	return fmt.Sprintf("%s (%s)", name, fallbackID)
+}
+
+// candidateLabel renders a candidate brand/model with a parenthesized id for confirmation details.
+func candidateLabel(m map[string]any, fallbackID string) string {
+	brand := core.StringValue(m, "brand")
+	model := core.StringValue(m, "modelName")
+	label := strings.TrimSpace(brand + " " + model)
+	if label == "" {
+		return fallbackID
+	}
+	if fallbackID == "" {
+		return label
+	}
+	return fmt.Sprintf("%s (%s)", label, fallbackID)
 }

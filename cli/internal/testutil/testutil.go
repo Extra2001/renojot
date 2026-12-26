@@ -38,10 +38,13 @@ type Result struct {
 
 // Options controls the temporary server/config used by Run.
 type Options struct {
-	Token   string
-	NoToken bool
-	Stdin   string
-	Timeout time.Duration
+	Token       string
+	NoToken     bool
+	Stdin       string
+	Timeout     time.Duration
+	Confirm     core.ConfirmFunc
+	ProjectID   string
+	ProjectName string
 }
 
 // Run executes a command group against an httptest server with a temp config file.
@@ -81,12 +84,20 @@ func Run(t *testing.T, build func(*core.App) *cobra.Command, handler http.Handle
 	if opts.NoToken {
 		token = ""
 	}
+	server := core.NormalizeServer(srv.URL)
 	if err := core.SaveConfig(cfgPath, core.Config{
-		Server:   srv.URL,
-		Token:    token,
-		Email:    "tester@example.test",
-		UserID:   "u1",
-		UserName: "测试",
+		Version:       2,
+		CurrentServer: server,
+		Profiles: map[string]core.Profile{
+			server: {
+				Token:       token,
+				Email:       "tester@example.test",
+				UserID:      "u1",
+				UserName:    "测试",
+				ProjectID:   opts.ProjectID,
+				ProjectName: opts.ProjectName,
+			},
+		},
 	}); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
@@ -102,9 +113,12 @@ func Run(t *testing.T, build func(*core.App) *cobra.Command, handler http.Handle
 		timeout = 5 * time.Second
 	}
 	app.Timeout = timeout
+	app.Confirm = opts.Confirm
 
 	cmd := build(app)
-	core.AddGlobalFlags(cmd, app)
+	if cmd.PersistentFlags().Lookup("config") == nil {
+		core.AddGlobalFlags(cmd, app)
+	}
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	res.Err = err

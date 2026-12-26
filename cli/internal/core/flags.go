@@ -49,11 +49,11 @@ func AddGlobalFlags(cmd *cobra.Command, app *App) {
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.PersistentFlags().StringVar(&app.ConfigPath, "config", app.ConfigPath, "配置文件路径（默认 $RENOJOT_CONFIG 或系统配置目录/renojot/config.json）")
-	cmd.PersistentFlags().StringVar(&app.ServerFlag, "server", app.ServerFlag, "服务端地址（默认 $RENOJOT_URL、配置文件或 http://127.0.0.1:8090）")
-	cmd.PersistentFlags().StringVar(&app.TokenFlag, "token", app.TokenFlag, "登录令牌（默认 $RENOJOT_TOKEN 或配置；建议用环境变量避免进入历史）")
+	cmd.PersistentFlags().StringVar(&app.ServerFlag, "server", app.ServerFlag, "服务端地址（默认 $RENOJOT_URL、配置文件或 http://127.0.0.1:8090；令牌按服务器分别保存）")
+	cmd.PersistentFlags().StringVar(&app.TokenFlag, "token", app.TokenFlag, "登录令牌（默认 $RENOJOT_TOKEN 或当前服务器配置；建议避免进入历史）")
 	cmd.PersistentFlags().BoolVar(&app.DryRun, "dry-run", app.DryRun, "只打印将发送的写请求，不实际发送")
-	cmd.PersistentFlags().BoolVar(&app.Yes, "yes", app.Yes, "确认执行删除、冲正、作废、审批等不可逆操作")
 	cmd.PersistentFlags().BoolVar(&app.Compact, "compact", app.Compact, "输出紧凑单行 JSON")
+	cmd.PersistentFlags().StringVar(&app.Fields, "fields", app.Fields, "仅输出指定字段（逗号分隔，支持点路径，如 items.id,items.name）")
 	cmd.PersistentFlags().DurationVar(&app.Timeout, "timeout", app.Timeout, "HTTP 请求超时（例如 60s、10m）")
 }
 

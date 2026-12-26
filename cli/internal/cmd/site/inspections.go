@@ -100,6 +100,8 @@ func newInspectionsCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&recordID, "record-id", "", "关联现场记录 id（选填，须属于当前项目）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见范围：family / shared（选填，默认 shared）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填）")
+	core.EnumFlag(cmd, "result", "pending", "pass", "fail", "na")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -137,26 +139,47 @@ func newInspectionsUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&roomName, "room", "", "房间名称 roomName（选填）")
 	cmd.Flags().StringVar(&wallLabel, "wall", "", "墙面/部位标识 wallLabel（选填）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填，空串可清空）")
+	core.EnumFlag(cmd, "result", "pending", "pass", "fail", "na")
 	return cmd
 }
 
 func newInspectionsDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <inspection-id>",
 		Short: "删除验收记录",
-		Long:  "删除指定验收记录，不可恢复；子复验记录会保留但解除 parentInspectionId。仅家庭成员可调用；需要 --yes 确认（--dry-run 时会打印请求而不发送）。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot inspections delete p_123 ins_456 --yes\n" +
+		Long: "删除指定验收记录，不可恢复；子复验记录会保留但解除 parentInspectionId。仅家庭成员可调用。\n" +
+			"执行前会读取目标验收记录并在交互式终端展示项目、验收 id、阶段、检查项、结论、是否复验与影响，需人工输入确认短语 DELETE；" +
+			"非交互环境会直接拒绝，--dry-run 时仅打印请求而不发送且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot inspections delete p_123 ins_456\n" +
 			"  renojot inspections delete p_123 ins_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除验收记录"); err != nil {
-				return err
+			projectID, inspectionID := args[0], args[1]
+			if !app.DryRun {
+				inspection, err := fetchTarget(app, projectID, "inspections", inspectionID, "验收记录")
+				if err != nil {
+					return err
+				}
+				details := core.SummaryLines(
+					detailField("项目", projectID),
+					detailField("验收 id", inspectionID),
+					detailField("阶段", core.StringValue(inspection, "stageName")),
+					detailField("检查项", core.TruncateText(core.StringValue(inspection, "title"), 60)),
+					detailField("结论", core.StringValue(inspection, "result")),
+					boolDetailField("是否复验", inspection, "isReinspection"),
+					"影响: 将永久删除该验收记录，不可恢复；子复验记录保留但解除关联",
+				)
+				if err := app.RequireHumanConfirm("删除验收记录", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "inspections", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "inspections", inspectionID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

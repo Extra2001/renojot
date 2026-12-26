@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// ConfirmFunc performs a human interactive confirmation for destructive actions.
+type ConfirmFunc func(title, phrase string, details []string) error
+
 // App holds global CLI options and lazily resolved config/client state.
 type App struct {
 	Out        io.Writer
@@ -19,8 +22,9 @@ type App struct {
 	TokenFlag  string
 	DryRun     bool
 	Compact    bool
-	Yes        bool
+	Fields     string
 	Timeout    time.Duration
+	Confirm    ConfirmFunc
 
 	loaded          bool
 	cfg             Config
@@ -56,27 +60,30 @@ func (a *App) ensureLoaded() error {
 		server = strings.TrimSpace(os.Getenv("RENOJOT_URL"))
 	}
 	if server == "" {
-		server = strings.TrimSpace(cfg.Server)
+		server = cfg.CurrentServer
 	}
 	if server == "" {
 		server = DefaultServer
 	}
-	server = strings.TrimRight(server, "/")
+	server = NormalizeServer(server)
 
+	// Saved tokens are bound to the exact normalized server profile. A token
+	// stored for server A is never sent when --server/RENOJOT_URL selects B.
+	profile := cfg.ProfileFor(server)
 	token := strings.TrimSpace(a.TokenFlag)
 	if token == "" {
 		token = strings.TrimSpace(os.Getenv("RENOJOT_TOKEN"))
 	}
 	fromConfig := false
-	if token == "" && strings.TrimSpace(cfg.Token) != "" {
-		token = strings.TrimSpace(cfg.Token)
+	if token == "" && strings.TrimSpace(profile.Token) != "" {
+		token = strings.TrimSpace(profile.Token)
 		fromConfig = true
 	}
 
 	if a.Timeout <= 0 {
 		a.Timeout = 60 * time.Second
 	}
-	a.cfg = cfg
+	a.cfg = cfg.Normalize()
 	a.resolvedServer = server
 	a.resolvedToken = token
 	a.tokenFromConfig = fromConfig
@@ -109,13 +116,25 @@ func (a *App) ConfigSnapshot() (Config, error) {
 	return a.cfg, nil
 }
 
+// ActiveProfile returns the stored profile bound to the current server.
+func (a *App) ActiveProfile() (Profile, error) {
+	if err := a.ensureLoaded(); err != nil {
+		return Profile{}, err
+	}
+	return a.cfg.ProfileFor(a.resolvedServer), nil
+}
+
 // UpdateConfig mutates and persists the config file.
 func (a *App) UpdateConfig(mut func(*Config)) (Config, error) {
 	if err := a.ensureLoaded(); err != nil {
 		return Config{}, err
 	}
 	cfg := a.cfg
+	if cfg.Profiles == nil {
+		cfg.Profiles = map[string]Profile{}
+	}
 	mut(&cfg)
+	cfg = cfg.Normalize()
 	if err := SaveConfig(a.ConfigPath, cfg); err != nil {
 		return Config{}, &Error{
 			Code:     "config_write_failed",
@@ -128,37 +147,100 @@ func (a *App) UpdateConfig(mut func(*Config)) (Config, error) {
 	return cfg, nil
 }
 
-// SaveSession stores a successful login session and server URL.
+// SaveSession stores a successful login session under its server profile.
 func (a *App) SaveSession(server, token, email, userID, userName string, expires time.Time) error {
+	key := NormalizeServer(server)
 	_, err := a.UpdateConfig(func(c *Config) {
-		c.Server = strings.TrimRight(server, "/")
-		c.Token = token
-		c.Email = email
-		c.UserID = userID
-		c.UserName = userName
-		c.TokenExpires = formatExpiry(expires)
+		if c.Profiles == nil {
+			c.Profiles = map[string]Profile{}
+		}
+		prev := c.Profiles[key]
+		next := Profile{
+			Token:        token,
+			Email:        email,
+			UserID:       userID,
+			UserName:     userName,
+			TokenExpires: formatExpiry(expires),
+		}
+		if prev.UserID != "" && prev.UserID == userID {
+			next.ProjectID = prev.ProjectID
+			next.ProjectName = prev.ProjectName
+		}
+		c.Profiles[key] = next
+		c.CurrentServer = key
 	})
 	return err
 }
 
-// ClearSession removes the stored token and user identity, keeping the server URL.
+// ClearSession removes the stored token, identity, and project context for the current server.
 func (a *App) ClearSession() error {
+	if err := a.ensureLoaded(); err != nil {
+		return err
+	}
+	key := a.resolvedServer
 	_, err := a.UpdateConfig(func(c *Config) {
-		c.Token = ""
-		c.Email = ""
-		c.UserID = ""
-		c.UserName = ""
-		c.TokenExpires = ""
+		delete(c.Profiles, key)
+		c.CurrentServer = key
 	})
 	return err
 }
 
-// RequireConfirm blocks irreversible operations unless --yes or --dry-run is set.
-func (a *App) RequireConfirm(action string) error {
-	if a.Yes || a.DryRun {
+// SetProjectContext saves the default project for the current server.
+func (a *App) SetProjectContext(projectID, projectName string) error {
+	if err := a.ensureLoaded(); err != nil {
+		return err
+	}
+	key := a.resolvedServer
+	_, err := a.UpdateConfig(func(c *Config) {
+		if c.Profiles == nil {
+			c.Profiles = map[string]Profile{}
+		}
+		p := c.Profiles[key]
+		p.ProjectID = strings.TrimSpace(projectID)
+		p.ProjectName = strings.TrimSpace(projectName)
+		c.Profiles[key] = p
+		c.CurrentServer = key
+	})
+	return err
+}
+
+// ClearProjectContext removes the default project for the current server.
+func (a *App) ClearProjectContext() error {
+	if err := a.ensureLoaded(); err != nil {
+		return err
+	}
+	key := a.resolvedServer
+	_, err := a.UpdateConfig(func(c *Config) {
+		p := c.Profiles[key]
+		p.ProjectID = ""
+		p.ProjectName = ""
+		if c.Profiles == nil {
+			c.Profiles = map[string]Profile{}
+		}
+		c.Profiles[key] = p
+		c.CurrentServer = key
+	})
+	return err
+}
+
+// ContextProjectID returns the default project id for the current server, or "".
+func (a *App) ContextProjectID() (string, error) {
+	if err := a.ensureLoaded(); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(a.cfg.ProfileFor(a.resolvedServer).ProjectID), nil
+}
+
+// RequireHumanConfirm blocks destructive actions unless a human confirms at a real terminal.
+// --dry-run only previews requests and does not execute the action; there is no flag/env/config bypass.
+func (a *App) RequireHumanConfirm(title, phrase string, details ...string) error {
+	if a.DryRun {
 		return nil
 	}
-	return UsageError("confirmation_required", fmt.Sprintf("该操作不可撤销（%s），请加 --yes 确认后重试；可先用 --dry-run 查看请求", action))
+	if a.Confirm != nil {
+		return a.Confirm(title, phrase, details)
+	}
+	return terminalConfirm(a.In, a.Err, title, phrase, details)
 }
 
 // ReadPassword obtains a password from --password-stdin / RENOJOT_PASSWORD / interactive prompt.

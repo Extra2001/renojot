@@ -73,6 +73,7 @@ func newHandoffUpdateCmd(app *core.App) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&action, "action", "", "状态动作：mark_sent / mark_confirmed（必填）")
 	cmd.Flags().StringVar(&recipientName, "recipient-name", "", "接收人姓名（选填，仅显式传入时发送）")
+	core.EnumFlag(cmd, "action", "mark_sent", "mark_confirmed")
 	return cmd
 }
 
@@ -118,26 +119,39 @@ func newLinkCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&recordID, "record-id", "", "现场记录 id（必填）")
 	cmd.Flags().StringVar(&targetType, "target-type", "", "关联目标类型：item / candidate（必填）")
 	cmd.Flags().StringVar(&targetID, "target-id", "", "关联目标 id（必填）")
+	core.EnumFlag(cmd, "target-type", "item", "candidate")
 	return cmd
 }
 
 func newLinkDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <link-id>",
 		Short: "删除记录关联",
-		Long:  "取消现场记录与物品或候选型号的关联；需要 --yes 确认，不可撤销。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot items link delete p_123 l_456 --yes\n" +
+		Long: "取消现场记录与物品或候选型号的关联，不可恢复。\n" +
+			"执行前会在交互式终端展示将删除的关联并要求输入 DELETE 确认；" +
+			"--dry-run 仅预览将发送的删除请求，不执行删除且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot items link delete p_123 l_456\n" +
 			"  renojot items link delete p_123 l_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除记录关联"); err != nil {
-				return err
+			projectID, linkID := args[0], args[1]
+			if !app.DryRun {
+				details := []string{
+					"项目: " + projectID,
+					"关联: " + linkID,
+					"影响: 将删除现场记录与物品或候选型号的关联，不可恢复",
+				}
+				if err := app.RequireHumanConfirm("删除记录关联", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "record-links", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "record-links", linkID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

@@ -58,13 +58,14 @@ func TestLoginSavesSessionAndHidesToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	if cfg.Token != token || cfg.Email != "me@example.test" || cfg.UserID != "u9" || cfg.UserName != "小明" {
-		t.Fatalf("cfg = %#v", cfg)
+	profile := cfg.ProfileFor(cfg.CurrentServer)
+	if profile.Token != token || profile.Email != "me@example.test" || profile.UserID != "u9" || profile.UserName != "小明" {
+		t.Fatalf("profile = %#v", profile)
 	}
-	if cfg.TokenExpires != time.Unix(1800000000, 0).UTC().Format(time.RFC3339) {
-		t.Fatalf("expiry = %q", cfg.TokenExpires)
+	if profile.TokenExpires != time.Unix(1800000000, 0).UTC().Format(time.RFC3339) {
+		t.Fatalf("expiry = %q", profile.TokenExpires)
 	}
-	if cfg.Server == "" {
+	if cfg.CurrentServer == "" {
 		t.Fatal("server not saved")
 	}
 	info, err := os.Stat(extractConfigPath(t, res.Stdout))
@@ -127,10 +128,11 @@ func TestLogoutClearsTokenKeepsServer(t *testing.T) {
 		t.Fatalf("logout: %v", res.Err)
 	}
 	cfg, _ := core.LoadConfig(extractConfigPath(t, res.Stdout))
-	if cfg.Token != "" || cfg.Email != "" || cfg.UserID != "" {
-		t.Fatalf("session not cleared: %#v", cfg)
+	profile := cfg.ProfileFor(cfg.CurrentServer)
+	if profile.Token != "" || profile.Email != "" || profile.UserID != "" || profile.UserName != "" || profile.TokenExpires != "" {
+		t.Fatalf("session not cleared: %#v", profile)
 	}
-	if cfg.Server == "" {
+	if cfg.CurrentServer == "" {
 		t.Fatal("server should be preserved")
 	}
 }
@@ -158,8 +160,9 @@ func TestWhoamiRefreshesAndHidesToken(t *testing.T) {
 		t.Fatalf("stdout = %s", res.Stdout)
 	}
 	cfg, _ := core.LoadConfig(extractConfigPath(t, res.Stdout))
-	if cfg.Token != newToken || cfg.UserName != "张三" {
-		t.Fatalf("config not refreshed: %#v", cfg)
+	profile := cfg.ProfileFor(cfg.CurrentServer)
+	if profile.Token != newToken || profile.UserName != "张三" {
+		t.Fatalf("config not refreshed: %#v", profile)
 	}
 }
 
@@ -201,7 +204,7 @@ func TestRegisterPasswordResetAndHealth(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			t.Errorf("health should not send auth")
 		}
-		_, _ = io.WriteString(w, `{"status":"ok","version":"0.8.0-m8"}`)
+		_, _ = io.WriteString(w, `{"status":"ok","version":"0.9.0-m9"}`)
 	}, []string{}, &testutil.Options{NoToken: true})
 	if res.Err != nil {
 		t.Fatalf("health: %v", res.Err)
@@ -211,31 +214,18 @@ func TestRegisterPasswordResetAndHealth(t *testing.T) {
 	}
 }
 
-func TestDeleteAccountRequiresYesAndDryRunRedacts(t *testing.T) {
-	res := testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-	}, []string{"delete-account", "--password", "secret"}, nil)
-	if res.Err == nil || testutil.ErrorCode(t, res.Stderr) != "confirmation_required" || res.ExitCode != 2 {
-		t.Fatalf("missing yes: err=%v code=%s exit=%d", res.Err, res.Stderr, res.ExitCode)
+func TestAuthCommandsExcludeDeleteAccount(t *testing.T) {
+	cmd := New(core.NewApp())
+	names := map[string]bool{}
+	for _, sub := range cmd.Commands() {
+		names[sub.Name()] = true
 	}
-	res = testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-	}, []string{"delete-account", "--password", "secret", "--dry-run"}, nil)
-	if !errors.Is(res.Err, core.ErrDryRun) || strings.Contains(res.Stdout, "secret") {
-		t.Fatalf("dry-run err=%v stdout=%s", res.Err, res.Stdout)
+	if names["delete-account"] {
+		t.Fatal("delete-account subcommand should be removed")
 	}
-	res = testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"deleted":true}`)
-	}, []string{"delete-account", "--password", "secret", "--yes"}, nil)
-	if res.Err != nil {
-		t.Fatalf("delete account: %v", res.Err)
-	}
-	cfg, _ := core.LoadConfig(res.ConfigPath)
-	if cfg.Token != "" {
-		t.Fatalf("session not cleared after delete: %#v", cfg)
-	}
-	out := testutil.MustDecodeJSON(t, res.Stdout)
-	if out["deleted"] != true {
-		t.Fatalf("stdout = %s", res.Stdout)
+	for _, want := range []string{"login", "logout", "whoami", "register", "password-reset"} {
+		if !names[want] {
+			t.Fatalf("missing subcommand %q", want)
+		}
 	}
 }

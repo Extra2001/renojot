@@ -138,6 +138,7 @@ type createItemReq struct {
 	BudgetCents         *int64 `json:"budgetCents"`
 	ConfirmedTotalCents *int64 `json:"confirmedTotalCents"`
 	Notes               string `json:"notes"`
+	ClientOpID          string `json:"clientOpId"`
 }
 
 func handleCreateItem(e *core.RequestEvent) error {
@@ -176,31 +177,81 @@ func handleCreateItem(e *core.RequestEvent) error {
 	if req.ConfirmedTotalCents != nil && *req.ConfirmedTotalCents < 0 {
 		return authz.WriteError(e, http.StatusBadRequest, "invalid_price", "成交总额不能为负数", nil)
 	}
+	clientOpID := strings.TrimSpace(req.ClientOpID)
 
-	col, err := e.App.FindCollectionByNameOrId("items")
-	if err != nil {
-		return e.InternalServerError("读取物品集合失败", err)
+	// 幂等去重：相同 (project, createdBy, clientOpId) 重复提交直接返回已有物品，不产生重复数据。
+	if clientOpID != "" {
+		existing, err := e.App.FindFirstRecordByFilter(
+			"items",
+			"project = {:project} && createdBy = {:user} && clientOpId = {:opId}",
+			dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": clientOpID},
+		)
+		if err == nil && existing != nil {
+			detail, err := loadItemDetail(e.App, projectID, existing.Id)
+			if err != nil {
+				return e.InternalServerError("读取已保存物品失败", err)
+			}
+			return e.JSON(http.StatusOK, detail)
+		}
 	}
-	rec := core.NewRecord(col)
-	rec.Set("project", projectID)
-	rec.Set("createdBy", e.Auth.Id)
-	rec.Set("name", name)
-	rec.Set("category", strings.TrimSpace(req.Category))
-	rec.Set("roomName", strings.TrimSpace(req.RoomName))
-	rec.Set("source", source)
-	rec.Set("progress", progress)
-	rec.Set("planStatus", planStatus)
-	rec.Set("excludeFromPlan", req.ExcludeFromPlan)
-	rec.Set("quantity", qty)
-	rec.Set("budgetCentsStr", finance.FormatOptionalInt64(req.BudgetCents))
-	rec.Set("confirmedTotalCentsStr", finance.FormatOptionalInt64(req.ConfirmedTotalCents))
-	rec.Set("notes", strings.TrimSpace(req.Notes))
-	rec.Set("revision", 1)
-	if err := e.App.Save(rec); err != nil {
+
+	var saved *core.Record
+	err := e.App.RunInTransaction(func(txApp core.App) error {
+		if clientOpID != "" {
+			existing, err := txApp.FindFirstRecordByFilter(
+				"items",
+				"project = {:project} && createdBy = {:user} && clientOpId = {:opId}",
+				dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": clientOpID},
+			)
+			if err == nil && existing != nil {
+				saved = existing
+				return nil
+			}
+		}
+
+		col, err := txApp.FindCollectionByNameOrId("items")
+		if err != nil {
+			return err
+		}
+		rec := core.NewRecord(col)
+		rec.Set("project", projectID)
+		rec.Set("createdBy", e.Auth.Id)
+		rec.Set("name", name)
+		rec.Set("category", strings.TrimSpace(req.Category))
+		rec.Set("roomName", strings.TrimSpace(req.RoomName))
+		rec.Set("source", source)
+		rec.Set("progress", progress)
+		rec.Set("planStatus", planStatus)
+		rec.Set("excludeFromPlan", req.ExcludeFromPlan)
+		rec.Set("quantity", qty)
+		rec.Set("budgetCentsStr", finance.FormatOptionalInt64(req.BudgetCents))
+		rec.Set("confirmedTotalCentsStr", finance.FormatOptionalInt64(req.ConfirmedTotalCents))
+		rec.Set("notes", strings.TrimSpace(req.Notes))
+		rec.Set("clientOpId", clientOpID)
+		rec.Set("revision", 1)
+		if err := txApp.Save(rec); err != nil {
+			return err
+		}
+		saved = rec
+		return nil
+	})
+	if err != nil {
+		// 并发重试撞唯一索引时再查一次返回幂等结果
+		if clientOpID != "" {
+			if existing, findErr := e.App.FindFirstRecordByFilter(
+				"items",
+				"project = {:project} && createdBy = {:user} && clientOpId = {:opId}",
+				dbx.Params{"project": projectID, "user": e.Auth.Id, "opId": clientOpID},
+			); findErr == nil && existing != nil {
+				if detail, dtoErr := loadItemDetail(e.App, projectID, existing.Id); dtoErr == nil {
+					return e.JSON(http.StatusOK, detail)
+				}
+			}
+		}
 		return e.InternalServerError("创建物品失败", err)
 	}
 
-	detail, err := loadItemDetail(e.App, projectID, rec.Id)
+	detail, err := loadItemDetail(e.App, projectID, saved.Id)
 	if err != nil {
 		return e.InternalServerError("读取新建物品失败", err)
 	}
@@ -472,6 +523,9 @@ type candidateReq struct {
 	CabinetNetHeightMm   *int64  `json:"cabinetNetHeightMm"`
 	ClearDimensions      bool    `json:"clearDimensions"`
 	InstallNotes         *string `json:"installNotes"`
+	InfoSource           *string `json:"infoSource"`
+	InfoQueriedAt        *string `json:"infoQueriedAt"`
+	InfoVerified         *bool   `json:"infoVerified"`
 	ExpectedRevision     int     `json:"expectedRevision"`
 }
 
@@ -527,6 +581,17 @@ func handleCreateCandidate(e *core.RequestEvent) error {
 	if req.InstallNotes != nil {
 		c.Set("installNotes", strings.TrimSpace(*req.InstallNotes))
 	}
+	if req.InfoSource != nil {
+		c.Set("infoSource", strings.TrimSpace(*req.InfoSource))
+	}
+	if req.InfoQueriedAt != nil {
+		c.Set("infoQueriedAt", strings.TrimSpace(*req.InfoQueriedAt))
+	}
+	infoVerified := false
+	if req.InfoVerified != nil {
+		infoVerified = *req.InfoVerified
+	}
+	c.Set("infoVerified", infoVerified)
 	c.Set("revision", 1)
 	if err := e.App.Save(c); err != nil {
 		return e.InternalServerError("新增候选型号失败", err)
@@ -592,6 +657,15 @@ func handleUpdateCandidate(e *core.RequestEvent) error {
 		applyDimensionFields(c, req, req.ClearDimensions)
 		if req.InstallNotes != nil {
 			c.Set("installNotes", strings.TrimSpace(*req.InstallNotes))
+		}
+		if req.InfoSource != nil {
+			c.Set("infoSource", strings.TrimSpace(*req.InfoSource))
+		}
+		if req.InfoQueriedAt != nil {
+			c.Set("infoQueriedAt", strings.TrimSpace(*req.InfoQueriedAt))
+		}
+		if req.InfoVerified != nil {
+			c.Set("infoVerified", *req.InfoVerified)
 		}
 
 		c.Set("revision", curRev+1)
@@ -1367,6 +1441,7 @@ func serializeItemBase(r *core.Record, row finance.RowBudgetSummary) map[string]
 		"selectionReason":     r.GetString("selectionReason"),
 		"notes":               r.GetString("notes"),
 		"sourceRowId":         r.GetString("sourceRowId"),
+		"clientOpId":          r.GetString("clientOpId"),
 		"revision":            r.GetInt("revision"),
 		"created":             r.GetString("created"),
 		"updated":             r.GetString("updated"),
@@ -1396,6 +1471,9 @@ func serializeCandidate(c *core.Record, quotes []*core.Record, linkedRecords []m
 		"dimensionsMm":   dims,
 		"dimensionCheck": EvaluateDimensions(dims),
 		"installNotes":   c.GetString("installNotes"),
+		"infoSource":     c.GetString("infoSource"),
+		"infoQueriedAt":  c.GetString("infoQueriedAt"),
+		"infoVerified":   c.GetBool("infoVerified"),
 		"revision":       c.GetInt("revision"),
 		"quotes":         qDTOs,
 		"linkedRecords":  linkedRecords,

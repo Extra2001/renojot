@@ -13,13 +13,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
+          cache-dependency-path: |
+            cli/go.sum
+            server/go.sum
       - name: Check and build release assets
         run: |
           cd cli
           test -z "$(gofmt -l .)"
           go vet ./...
           go test ./...
+          python3 ./scripts/e2e.py
           ./scripts/build-release.sh "${GITHUB_REF_NAME#cli-v}"
       - name: Publish GitHub Release
         env:

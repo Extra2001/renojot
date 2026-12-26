@@ -54,6 +54,7 @@ func newTasksListCmd(app *core.App) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&status, "status", "", "状态过滤：open / done（选填）")
 	cmd.Flags().IntVar(&top, "top", 0, "仅返回最靠前的 N 条，最大 20（选填）")
+	core.EnumFlag(cmd, "status", "open", "done")
 	return cmd
 }
 
@@ -95,6 +96,7 @@ func newTasksCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&assigneeID, "assignee-id", "", "责任人用户 id（选填，须为项目活跃成员）")
 	cmd.Flags().StringVar(&relatedItemID, "related-item-id", "", "关联物品 id（选填，须属于当前项目）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填）")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -133,26 +135,48 @@ func newTasksUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&status, "status", "", "状态：open / done（选填）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见范围：family / shared（选填）")
 	cmd.Flags().StringVar(&notes, "notes", "", "备注（选填，空串可清空）")
+	core.EnumFlag(cmd, "status", "open", "done")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
 func newTasksDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <task-id>",
 		Short: "删除待办",
-		Long:  "删除指定待办，不可恢复。仅家庭成员可调用；需要 --yes 确认（--dry-run 时会打印请求而不发送）。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot tasks delete p_123 t_456 --yes\n" +
+		Long: "删除指定待办，不可恢复。仅家庭成员可调用。\n" +
+			"执行前会读取目标待办并在交互式终端展示项目、待办 id、标题、状态、所属阶段、截止日期与影响，需人工输入确认短语 DELETE；" +
+			"非交互环境会直接拒绝，--dry-run 时仅打印请求而不发送且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot tasks delete p_123 t_456\n" +
 			"  renojot tasks delete p_123 t_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除待办"); err != nil {
-				return err
+			projectID, taskID := args[0], args[1]
+			if !app.DryRun {
+				task, err := fetchTarget(app, projectID, "tasks", taskID, "待办")
+				if err != nil {
+					return err
+				}
+				details := core.SummaryLines(
+					detailField("项目", projectID),
+					detailField("待办 id", taskID),
+					detailField("标题", core.TruncateText(core.StringValue(task, "title"), 60)),
+					detailField("状态", core.StringValue(task, "status")),
+					detailField("所属阶段", core.StringValue(task, "stageName")),
+					detailField("截止日期", core.StringValue(task, "dueDate")),
+					"影响: 将永久删除该待办，不可恢复",
+				)
+				if err := app.RequireHumanConfirm("删除待办", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "tasks", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "tasks", taskID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

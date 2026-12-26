@@ -38,16 +38,9 @@ func TestProjectCommandsRequestContracts(t *testing.T) {
 		{"create", []string{"create", "--name", "新家", "--currency", "CNY", "--timezone", "Asia/Shanghai"}, "POST", "/api/renovation/v1/projects", "", `{"name":"新家","currency":"CNY","timezone":"Asia/Shanghai"}`},
 		{"create-minimal", []string{"create", "--name", "新家"}, "POST", "/api/renovation/v1/projects", "", `{"name":"新家"}`},
 		{"update", []string{"update", "p1", "--name", "改名"}, "PATCH", "/api/renovation/v1/projects/p1", "", `{"name":"改名"}`},
-		{"delete", []string{"delete", "p1", "--confirm-name", "新家", "--yes"}, "DELETE", "/api/renovation/v1/projects/p1", "", `{"confirmName":"新家"}`},
 		{"members", []string{"members", "p1"}, "GET", "/api/renovation/v1/projects/p1/members", "", ""},
-		{"remove-member", []string{"remove-member", "p1", "m1", "--yes"}, "DELETE", "/api/renovation/v1/projects/p1/members/m1", "", ""},
 		{"invitations", []string{"invitations", "p1"}, "GET", "/api/renovation/v1/projects/p1/invitations", "", ""},
-		{"invite", []string{"invite", "p1", "--role", "guest", "--ttl-hours", "48"}, "POST", "/api/renovation/v1/projects/p1/invitations", "", `{"role":"guest","ttlHours":48}`},
-		{"invite-default", []string{"invite", "p1"}, "POST", "/api/renovation/v1/projects/p1/invitations", "", `{}`},
-		{"revoke-invitation", []string{"revoke-invitation", "p1", "inv1", "--yes"}, "POST", "/api/renovation/v1/projects/p1/invitations/inv1/revoke", "", `{}`},
 		{"preview-invitation", []string{"preview-invitation", "--code", "ABCD"}, "POST", "/api/renovation/v1/invitations/preview", "", `{"code":"ABCD"}`},
-		{"accept-invitation", []string{"accept-invitation", "--code", "ABCD"}, "POST", "/api/renovation/v1/invitations/accept", "", `{"code":"ABCD"}`},
-		{"transfer", []string{"transfer", "p1", "--target-member-id", "m2", "--yes"}, "POST", "/api/renovation/v1/projects/p1/transfer-ownership", "", `{"targetMemberId":"m2"}`},
 		{"quota", []string{"quota", "p1"}, "GET", "/api/renovation/v1/projects/p1/quota", "", ""},
 		{"audit-logs", []string{"audit-logs", "p1"}, "GET", "/api/renovation/v1/projects/p1/audit-logs", "", ""},
 	}
@@ -78,34 +71,21 @@ func TestProjectCommandsRequestContracts(t *testing.T) {
 	}
 }
 
-func TestProjectConfirmationsAndDryRun(t *testing.T) {
-	res := testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-	}, []string{"remove-member", "p1", "m1"}, nil)
-	if res.Err == nil || testutil.ErrorCode(t, res.Stderr) != "confirmation_required" || len(res.Requests) != 0 {
-		t.Fatalf("missing yes: err=%v stderr=%s reqs=%d", res.Err, res.Stderr, len(res.Requests))
+func TestProjectCommandsExcludeRemovedHighRiskCommands(t *testing.T) {
+	cmd := New(core.NewApp())
+	names := map[string]bool{}
+	for _, sub := range cmd.Commands() {
+		names[sub.Name()] = true
 	}
-
-	res = testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-	}, []string{"delete", "p1", "--yes"}, nil)
-	if res.Err == nil || testutil.ErrorCode(t, res.Stderr) != "missing_flag" || len(res.Requests) != 0 {
-		t.Fatalf("missing confirm-name: err=%v stderr=%s", res.Err, res.Stderr)
+	for _, removed := range []string{"delete", "remove-member", "invite", "revoke-invitation", "accept-invitation", "transfer"} {
+		if names[removed] {
+			t.Fatalf("command %q should be removed", removed)
+		}
 	}
-
-	res = testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-	}, []string{"delete", "p1", "--confirm-name", "新家", "--dry-run"}, nil)
-	if !errors.Is(res.Err, core.ErrDryRun) || len(res.Requests) != 0 {
-		t.Fatalf("dry-run: err=%v reqs=%d", res.Err, len(res.Requests))
-	}
-	dry := testutil.MustDecodeJSON(t, res.Stdout)
-	if dry["dryRun"] != true || dry["method"] != "DELETE" {
-		t.Fatalf("dry-run output = %s", res.Stdout)
-	}
-	body := dry["body"].(map[string]any)
-	if body["confirmName"] != "新家" {
-		t.Fatalf("dry-run body = %#v", body)
+	for _, want := range []string{"list", "get", "create", "update", "members", "invitations", "preview-invitation", "quota", "audit-logs"} {
+		if !names[want] {
+			t.Fatalf("missing command %q", want)
+		}
 	}
 }
 
@@ -113,7 +93,7 @@ func TestProjectErrorMapping(t *testing.T) {
 	res := testutil.Run(t, New, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, `{"code":"role_not_supported","message":"该角色不支持"}`)
-	}, []string{"invite", "p1", "--role", "owner"}, nil)
+	}, []string{"create", "--name", "新家"}, nil)
 	if res.Err == nil || res.ExitCode != 1 {
 		t.Fatalf("err=%v exit=%d", res.Err, res.ExitCode)
 	}

@@ -2,7 +2,20 @@
 
 ## 当前阶段
 
-- **当前版本**：客户端 `v1.3.0`、服务端 `0.8.0-m8`，已部署到 iLab；默认项目配额保持不变。
+- **当前版本**：客户端 `v1.3.0`、服务端仓库 `0.9.0-m9`（生产仍运行 `0.8.0-m8`，本次未部署新服务端）；CLI 最新构建 `v0.2.0`（未打标签/未发布）；默认项目配额保持不变。
+
+## CLI 工具 v0.2.0 — Agent 适配与安全加固（2026-12-26）
+
+- **权限收敛与人工确认**：移除全局 `--yes` 及所有非交互绕过；删除/删除附件/物品/候选/报价/关联/流水/合同/阶段/待办/验收/整改、流水冲正与退款到账、合同作废与变更审批/作废、整改复验/带瑕疵交付等操作必须在真实 TTY 由人工输入确认短语（`DELETE`/`SETTLE`/`REVERSE`/`VOID`/`APPROVE`/`REJECT`/`VERIFY`/`ACCEPT`）；确认前只读查询并展示目标与影响范围；管道/stdin 重定向/环境变量/配置无法确认，非交互返回 `confirmation_required`（退出码 2）；`--dry-run` 仅预览且零请求。实现位于 [confirm.go](cli/internal/core/confirm.go)、各命令包（如 [records.go](cli/internal/cmd/records/records.go)、[finance](cli/internal/cmd/finance)、[site/helpers.go](cli/internal/cmd/site/helpers.go)）。
+- **移除高风险入口**：CLI 命令树彻底删除 `auth delete-account`、`projects delete`、`projects transfer`、`projects remove-member`、`projects invite`、`projects revoke-invitation`、`projects accept-invitation`（无隐藏别名）；保留注册/登录/登出/找回密码与只读邀请列表/预览。[API_COVERAGE.md](cli/API_COVERAGE.md) 已标注 7 个不提供入口的服务端接口。
+- **P0 令牌与服务器绑定**：配置升级为 v2 多服务器 profile（规范化服务器地址为键，令牌/身份/默认项目按服务器隔离），旧配置自动迁移；`--server`/`RENOJOT_URL` 切换服务器时不会发送其他服务器已保存令牌（返回 `not_logged_in`，零请求）；配置文件权限过宽（组/其他可读写）拒绝读取；网络错误中的 `?token=` 与 dry-run 密码/令牌均脱敏；测试覆盖切换服务器、配置权限、迁移与脱敏。
+- **低 Token 发现与查询**：新增 `renojot schema [group|command...]`（从 Cobra 定义生成渐进式 Schema：摘要/描述、参数类型、必填、枚举、默认值、单位 cents/mm、权限级别、确认短语与示例）；新增 `renojot context use|show|clear <project-id>`（按服务器保存默认项目，业务命令可省略第一个 `<project-id>`，显式参数优先）；新增全局 `--fields` 点路径字段过滤（保留默认 JSON 兼容）。独立 Agent Skill 见 [skills/renojot-cli/SKILL.md](skills/renojot-cli/SKILL.md)，不堆砌全部命令文档。
+- **可靠性**：写请求在网络错误/超时后不自动重试，仅在 401 刷新成功后重试一次（新增网络中断/超时/401 测试）；新增采购物品 `clientOpId` 幂等键（服务端字段+唯一索引+CLI `--client-op-id`）；审计并记录创建幂等与编辑并发矩阵；`files download` 临时文件原子写入、失败不留半成品；多步流程恢复建议写入 Agent Skill 与审计文档。完整审计及服务端 Agent 受限令牌方案（未实施，需独立评审）见 [cli/SECURITY_AUDIT.md](cli/SECURITY_AUDIT.md)。
+- **产品调研数据模型（最小服务端扩展）**：复用现有品牌/型号/规格/链接/优缺点/9 项毫米尺寸/安装说明/净空与报价来源日期字段；新增迁移 [1766300008_m9_candidate_info_idempotency.go](server/migrations/1766300008_m9_candidate_info_idempotency.go) 为候选型号增加 `infoSource`、`infoQueriedAt`、`infoVerified`（默认 false），CLI 增加 `--info-source`、`--info-queried-at`、`--info-verified`，DTO/物品详情返回；未核实信息默认 false，由 Skill 约束不得作为确定事实。服务端版本升至 `0.9.0-m9`；新增 [server/m9_test.go](server/m9_test.go)。
+- **持久化 E2E 与 CI**：新增 [cli/scripts/e2e.py](cli/scripts/e2e.py)（自动构建 CLI/服务端，在空闲端口与临时数据目录启动隔离服务端，覆盖认证/上下文/Schema、产品选型、采购录入、合同查询、财务录入、施工进度、导出、非交互拒绝、`--yes`/管道/环境变量/配置篡改绕过、PTY 人工确认与错误短语取消、幂等重复创建、P0 切服务器与密钥泄漏检查），已接入 [.github/workflows/checks.yml](.github/workflows/checks.yml) `cli` 任务与 [.github/workflows/cli-release.yml](.github/workflows/cli-release.yml) 发布前检查。
+- **测试证据**：CLI `gofmt -l .` 无输出、`go vet ./...` 通过、`go test -count=1 ./...` 全部通过（11 个测试文件、114 个顶层测试）、`go test -race -count=1 ./...` 全部通过；服务端 `gofmt -l .` 无输出、`go vet ./...` 通过、`go test -count=1 ./...` 全部通过。真实隔离 E2E 通过 172 项检查、77 条 CLI 命令：总 stdout 71,735 字节、stderr 4,600 字节、总耗时约 5.30s（平均 68.82ms/命令）；Schema 输出 root 4,825B / 组 1,908B / 单命令 3,183B；列表查询 pretty 1,684B / compact 1,246B / `--fields` 56B。本轮未修改 Flutter `client/`，未运行 Flutter 平台构建（仅构建 5 个 CLI 目标）。
+- **发布构建验证**：[build-release.sh](cli/scripts/build-release.sh) 默认与本地构建 `v0.2.0` 输出 5 个平台包（各含 `renojot`/`renojot.exe`、`README.md`、`API_COVERAGE.md`、`SECURITY_AUDIT.md`、`SKILL.md`、`LICENSE`）与 `SHA256SUMS.txt`；`shasum -a 256 -c` 全部 OK，文件格式核验为 Mach-O x86_64/arm64、静态 ELF x86-64/aarch64、PE32+ x86-64，darwin/arm64 实跑 `--version` 输出 `0.2.0` 且 `schema --compact` 正常输出。**尚未提交、打 `cli-v0.2.0` 标签、发布或部署**。
+- **风险与未完成项**：TTY 确认不能防御可控制终端的 Agent，服务端 Agent 受限令牌与独立审批仅完成方案设计未实施；流水/合同/阶段/待办/验收/整改等编辑接口仍为最后写入生效（审计中提出 `expectedUpdatedAt` 方案，未实施）；服务端 `0.9.0-m9` 未部署到生产/未做迁移演练；CLI 仅 macOS arm64 实跑，其他平台仅交叉编译+格式校验，Windows 交互式终端确认未实测；发布工作流仍使用 `actions/checkout@v4`/`setup-go@v5`（Node 20 弃用注解）。
 
 ## CLI 工具 v0.1.0（2026-12-26）
 

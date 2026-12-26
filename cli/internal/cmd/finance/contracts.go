@@ -1,7 +1,9 @@
 package finance
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/Extra2001/renojot/cli/internal/core"
 	"github.com/spf13/cobra"
@@ -24,6 +26,153 @@ func NewContracts(app *core.App) *cobra.Command {
 		newContractChangesCmd(app),
 	)
 	return cmd
+}
+
+// contractChangesList returns the contract's changes array when the API included it.
+func contractChangesList(c map[string]any) ([]any, bool) {
+	raw, ok := c["changes"]
+	if !ok {
+		return nil, false
+	}
+	switch t := raw.(type) {
+	case []any:
+		return t, true
+	case map[string]any:
+		if items, ok := t["items"].([]any); ok {
+			return items, true
+		}
+	}
+	return nil, false
+}
+
+// contractChangeCount returns the number of changes attached to the contract.
+func contractChangeCount(c map[string]any) int {
+	if arr, ok := contractChangesList(c); ok {
+		return len(arr)
+	}
+	for _, key := range []string{"changeCount", "changesCount"} {
+		if n, ok := core.Int64Value(c, key); ok {
+			return int(n)
+		}
+	}
+	return 0
+}
+
+// contractPendingChangeCount counts pending changes, falling back to a nested count key if present.
+func contractPendingChangeCount(c map[string]any) (int, bool) {
+	if arr, ok := contractChangesList(c); ok {
+		n := 0
+		for _, item := range arr {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if core.StringValue(m, "status") == "pending" {
+				n++
+			}
+		}
+		return n, true
+	}
+	for _, key := range []string{"pendingChangeCount", "pendingChanges"} {
+		if n, ok := core.Int64Value(c, key); ok {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
+// contractApprovedDelta sums approved change deltas when the changes array is available.
+func contractApprovedDelta(c map[string]any) (int64, bool) {
+	arr, ok := contractChangesList(c)
+	if !ok {
+		return 0, false
+	}
+	var total int64
+	for _, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if core.StringValue(m, "status") != "approved" {
+			continue
+		}
+		if delta, ok := core.Int64Value(m, "deltaCents"); ok {
+			total += delta
+		}
+	}
+	return total, true
+}
+
+// contractDetails renders the target contract fields shown before a confirmation prompt.
+func contractDetails(projectID, contractID string, c map[string]any) []string {
+	lines := []string{
+		"项目: " + projectID,
+		"合同: " + contractID,
+	}
+	if v := core.StringValue(c, "title"); v != "" {
+		lines = append(lines, "名称: "+v)
+	}
+	if v := core.StringValue(c, "status"); v != "" {
+		lines = append(lines, "状态: "+v)
+	}
+	if amount, ok := core.Int64Value(c, "baseAmountCents"); ok {
+		lines = append(lines, fmt.Sprintf("基础价: %d 分", amount))
+	}
+	return lines
+}
+
+// loadContract fetches the contracts list and resolves the target contract.
+func loadContract(app *core.App, projectID, contractID string) (map[string]any, error) {
+	data, err := fetchProjectResource(app, projectID, "contracts")
+	if err != nil {
+		return nil, err
+	}
+	contract := core.FindByID(data, contractID)
+	if contract == nil {
+		return nil, core.NotFoundError("合同")
+	}
+	return contract, nil
+}
+
+// loadContractChange fetches the contracts list and resolves both the change and its contract.
+func loadContractChange(app *core.App, projectID, contractID, changeID string) (map[string]any, map[string]any, error) {
+	data, err := fetchProjectResource(app, projectID, "contracts")
+	if err != nil {
+		return nil, nil, err
+	}
+	change := core.FindByID(data, changeID)
+	if change == nil {
+		return nil, nil, core.NotFoundError("变更单")
+	}
+	contract := core.FindByID(data, contractID)
+	if contract == nil {
+		return nil, nil, core.NotFoundError("合同")
+	}
+	return contract, change, nil
+}
+
+// changeDetails renders the target change fields shown before a confirmation prompt.
+func changeDetails(projectID, contractID string, contract, change map[string]any) []string {
+	lines := []string{
+		"项目: " + projectID,
+		"合同: " + contractID,
+	}
+	if v := core.StringValue(contract, "title"); v != "" {
+		lines = append(lines, "合同名称: "+v)
+	}
+	if v := core.StringValue(change, "id"); v != "" {
+		lines = append(lines, "变更单: "+v)
+	}
+	if v := core.StringValue(change, "title"); v != "" {
+		lines = append(lines, "变更单名称: "+v)
+	}
+	if delta, ok := core.Int64Value(change, "deltaCents"); ok {
+		lines = append(lines, fmt.Sprintf("增减额: %d 分", delta))
+	}
+	if v := core.StringValue(change, "status"); v != "" {
+		lines = append(lines, "状态: "+v)
+	}
+	return lines
 }
 
 // parseInstallmentsFlag parses --installments-json and requires a JSON array.
@@ -158,18 +307,29 @@ func newContractsUpdateCmd(app *core.App) *cobra.Command {
 }
 
 func newContractsDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <contract-id>",
 		Short: "删除合同及其变更单",
 		Long: "调用 DELETE /projects/{id}/contracts/{contractId} 删除合同并一并删除其变更单。\n" +
 			"合同存在流水（付款或退款）时会返回 contract_has_transactions，请先删除相关流水。\n" +
-			"不可撤销，需要 --yes 确认；仅项目家庭成员可操作。",
+			"不可撤销：执行前会先读取目标合同，并在交互式终端列出详情与影响，要求输入 DELETE 确认。\n" +
+			"--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。仅项目家庭成员可操作。",
 		Args: core.ExactArgs(2),
-		Example: "  renojot contracts delete p_123 c_1 --yes\n" +
+		Example: "  renojot contracts delete p_123 c_1\n" +
 			"  renojot contracts delete p_123 c_1 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除合同"); err != nil {
-				return err
+			if !app.DryRun {
+				contract, err := loadContract(app, args[0], args[1])
+				if err != nil {
+					return err
+				}
+				count := contractChangeCount(contract)
+				details := append(contractDetails(args[0], args[1], contract),
+					fmt.Sprintf("变更单: %d 个", count),
+					fmt.Sprintf("影响: 永久删除合同及其 %d 个变更单，不可恢复；存在关联流水时服务端会拒绝", count))
+				if err := app.RequireHumanConfirm("删除合同", "DELETE", details...); err != nil {
+					return err
+				}
 			}
 			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "contracts", args[1]), nil)
 			if err != nil {
@@ -178,6 +338,8 @@ func newContractsDeleteCmd(app *core.App) *cobra.Command {
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }
 
 func newContractsVoidCmd(app *core.App) *cobra.Command {
@@ -187,13 +349,33 @@ func newContractsVoidCmd(app *core.App) *cobra.Command {
 		Short: "作废合同",
 		Long: "调用 POST /projects/{id}/contracts/{contractId}/void 把合同标记为 cancelled，并自动撤回待审变更单。\n" +
 			"已作废合同重复调用保持幂等；可选 --reason 记录原因（不超过 200 字）。\n" +
-			"需要 --yes 确认；仅项目家庭成员可操作。",
+			"执行前会先读取目标合同，并在交互式终端列出详情与影响，要求输入 VOID 确认；\n" +
+			"--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。仅项目家庭成员可操作。",
 		Args: core.ExactArgs(2),
-		Example: "  renojot contracts void p_123 c_1 --yes\n" +
-			"  renojot contracts void p_123 c_1 --reason 更换施工队 --yes",
+		Example: "  renojot contracts void p_123 c_1\n" +
+			"  renojot contracts void p_123 c_1 --reason 更换施工队\n" +
+			"  renojot contracts void p_123 c_1 --reason 更换施工队 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("作废合同"); err != nil {
-				return err
+			if !app.DryRun {
+				contract, err := loadContract(app, args[0], args[1])
+				if err != nil {
+					return err
+				}
+				details := contractDetails(args[0], args[1], contract)
+				if delta, ok := contractApprovedDelta(contract); ok {
+					base, _ := core.Int64Value(contract, "baseAmountCents")
+					details = append(details, fmt.Sprintf("合同总额: %d 分", base+delta))
+				}
+				if pending, ok := contractPendingChangeCount(contract); ok {
+					details = append(details, fmt.Sprintf("待审变更单: %d 个", pending))
+				}
+				if r := strings.TrimSpace(reason); r != "" {
+					details = append(details, "原因: "+r)
+				}
+				details = append(details, "影响: 作废合同并自动撤回待审变更单，不可恢复")
+				if err := app.RequireHumanConfirm("作废合同", "VOID", details...); err != nil {
+					return err
+				}
 			}
 			body := map[string]any{}
 			core.SetIfChanged(cmd, body, "reason", "reason", reason)
@@ -205,6 +387,7 @@ func newContractsVoidCmd(app *core.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "作废原因（选填，不超过 200 字）")
+	core.MarkHumanConfirm(cmd, "VOID")
 	return cmd
 }
 
@@ -268,21 +451,42 @@ func newChangeDecideCmd(app *core.App) *cobra.Command {
 		Use:   "decide <project-id> <contract-id> <change-id>",
 		Short: "审批合同变更单",
 		Long: "调用 POST /projects/{id}/contracts/{contractId}/changes/{changeId}/decide 审批变更单，\n" +
-			"--decision 必填，仅支持 approved / rejected。\n" +
+			"--decision 必填，仅支持 approved / rejected（本地预校验）。\n" +
 			"重复提交相同结论保持幂等（不重复计入差额）；已处理为另一结论时返回 already_decided；\n" +
 			"合同已作废返回 contract_cancelled；响应顶层含最新 budget 汇总。\n" +
-			"需要 --yes 确认；仅项目家庭成员可操作。",
+			"执行前会先读取目标变更单，并在交互式终端列出详情与影响，要求输入 APPROVE（批准）或 REJECT（驳回）确认；\n" +
+			"--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。仅项目家庭成员可操作。",
 		Args: core.ExactArgs(3),
-		Example: "  renojot contracts changes decide p_123 c_1 ch_1 --decision approved --yes\n" +
-			"  renojot contracts changes decide p_123 c_1 ch_1 --decision rejected --yes",
+		Example: "  renojot contracts changes decide p_123 c_1 ch_1 --decision approved\n" +
+			"  renojot contracts changes decide p_123 c_1 ch_1 --decision rejected\n" +
+			"  renojot contracts changes decide p_123 c_1 ch_1 --decision approved --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := core.RequireFlags(cmd, "decision"); err != nil {
 				return err
 			}
-			if err := app.RequireConfirm("审批变更单"); err != nil {
-				return err
+			decided := strings.TrimSpace(decision)
+			if decided != "approved" && decided != "rejected" {
+				return core.UsageError("invalid_decision", "--decision 仅支持 approved / rejected")
 			}
-			body := map[string]any{"decision": decision}
+			if !app.DryRun {
+				contract, change, err := loadContractChange(app, args[0], args[1], args[2])
+				if err != nil {
+					return err
+				}
+				phrase := "APPROVE"
+				impact := "批准后计入合同总额，不可重复改判"
+				if decided == "rejected" {
+					phrase = "REJECT"
+					impact = "驳回变更单，不可重复改判"
+				}
+				details := append(changeDetails(args[0], args[1], contract, change),
+					"审批结论: "+decided,
+					"影响: "+impact)
+				if err := app.RequireHumanConfirm("审批变更单", phrase, details...); err != nil {
+					return err
+				}
+			}
+			body := map[string]any{"decision": decided}
 			data, err := app.DoJSON(http.MethodPost,
 				core.APIPath("projects", args[0], "contracts", args[1], "changes", args[2], "decide"), body)
 			if err != nil {
@@ -292,6 +496,8 @@ func newChangeDecideCmd(app *core.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&decision, "decision", "", "审批结论：approved / rejected（必填）")
+	core.EnumFlag(cmd, "decision", "approved", "rejected")
+	core.MarkHumanConfirm(cmd, "APPROVE")
 	return cmd
 }
 
@@ -302,13 +508,28 @@ func newChangeVoidCmd(app *core.App) *cobra.Command {
 		Short: "作废或撤回变更单",
 		Long: "调用 POST /projects/{id}/contracts/{contractId}/changes/{changeId}/void 作废变更单（pending 为撤回、approved 为作废）。\n" +
 			"已作废变更单重复调用保持幂等；已拒绝的变更单不可作废，会返回 change_rejected。\n" +
-			"可选 --reason 记录原因（不超过 200 字）。需要 --yes 确认；仅项目家庭成员可操作。",
+			"可选 --reason 记录原因（不超过 200 字）。执行前会先读取目标变更单，并在交互式终端列出详情与影响，\n" +
+			"要求输入 VOID 确认；--dry-run 仅打印将发送的请求，不读取目标、不确认，也不发送任何请求。\n" +
+			"仅项目家庭成员可操作。",
 		Args: core.ExactArgs(3),
-		Example: "  renojot contracts changes void p_123 c_1 ch_1 --yes\n" +
-			"  renojot contracts changes void p_123 c_1 ch_1 --reason 业主取消 --yes",
+		Example: "  renojot contracts changes void p_123 c_1 ch_1\n" +
+			"  renojot contracts changes void p_123 c_1 ch_1 --reason 业主取消\n" +
+			"  renojot contracts changes void p_123 c_1 ch_1 --reason 业主取消 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("作废变更单"); err != nil {
-				return err
+			if !app.DryRun {
+				contract, change, err := loadContractChange(app, args[0], args[1], args[2])
+				if err != nil {
+					return err
+				}
+				details := changeDetails(args[0], args[1], contract, change)
+				if r := strings.TrimSpace(reason); r != "" {
+					details = append(details, "原因: "+r)
+				}
+				details = append(details,
+					"影响: 作废/撤回变更单；已批准变更作废会从合同总额扣回，不可恢复")
+				if err := app.RequireHumanConfirm("作废变更单", "VOID", details...); err != nil {
+					return err
+				}
 			}
 			body := map[string]any{}
 			core.SetIfChanged(cmd, body, "reason", "reason", reason)
@@ -321,5 +542,6 @@ func newChangeVoidCmd(app *core.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "作废原因（选填，不超过 200 字）")
+	core.MarkHumanConfirm(cmd, "VOID")
 	return cmd
 }

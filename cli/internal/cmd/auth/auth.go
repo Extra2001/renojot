@@ -22,8 +22,8 @@ type authResponse struct {
 func New(app *core.App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "登录、注册与账号管理",
-		Long:  "管理 RenoJot 登录会话：交互登录、令牌校验/续期、注册、找回密码与注销账号。",
+		Short: "登录、注册与账号会话",
+		Long:  "管理 RenoJot 登录会话：交互登录、登出、令牌校验/续期、注册与找回密码。",
 	}
 	cmd.AddCommand(
 		newLoginCmd(app),
@@ -31,7 +31,6 @@ func New(app *core.App) *cobra.Command {
 		newWhoamiCmd(app),
 		newRegisterCmd(app),
 		newPasswordResetCmd(app),
-		newDeleteAccountCmd(app),
 	)
 	return cmd
 }
@@ -165,17 +164,18 @@ func newWhoamiCmd(app *core.App) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			profile := cfg.ProfileFor(server)
 			email := resp.Record.Email
 			if email == "" {
-				email = cfg.Email
+				email = profile.Email
 			}
 			name := resp.Record.Name
 			if name == "" {
-				name = cfg.UserName
+				name = profile.UserName
 			}
 			id := resp.Record.ID
 			if id == "" {
-				id = cfg.UserID
+				id = profile.UserID
 			}
 			return app.Emit(map[string]any{
 				"loggedIn":     true,
@@ -251,40 +251,5 @@ func newPasswordResetCmd(app *core.App) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&email, "email", "", "邮箱（必填）")
-	return cmd
-}
-
-func newDeleteAccountCmd(app *core.App) *cobra.Command {
-	var password string
-	var passwordStdin bool
-	cmd := &cobra.Command{
-		Use:   "delete-account",
-		Short: "注销当前账号",
-		Long: "校验密码后永久删除账号；仍是活跃项目所有者时会返回 owns_active_projects。\n" +
-			"该操作不可撤销，需要 --yes；成功后清除本地登录会话。",
-		Args: core.ExactArgs(0),
-		Example: "  renojot auth delete-account --password-stdin --yes\n" +
-			"  renojot auth delete-account --password-stdin --dry-run",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			pw, err := app.ReadPassword(passwordStdin, password, "密码: ", true)
-			if err != nil {
-				return err
-			}
-			if strings.TrimSpace(pw) == "" {
-				return core.UsageError("missing_password", "密码不能为空")
-			}
-			if err := app.RequireConfirm("注销账号"); err != nil {
-				return err
-			}
-			data, err := app.DoJSON(http.MethodPost, "/api/renovation/v1/auth/delete-account",
-				map[string]any{"password": pw})
-			if err != nil {
-				return err
-			}
-			_ = app.ClearSession()
-			return app.Emit(data)
-		},
-	}
-	addPasswordFlags(cmd, &password, &passwordStdin)
 	return cmd
 }

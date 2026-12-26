@@ -29,11 +29,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: cli/go.mod
-          cache-dependency-path: cli/go.sum
+          cache-dependency-path: |
+            cli/go.sum
+            server/go.sum
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
       - run: go build -o renojot .
+      - name: Isolated server E2E
+        run: python3 scripts/e2e.py --metrics-out build/e2e-metrics.json
       - run: ./scripts/build-release.sh 0.0.0-ci
   client:
     runs-on: ubuntu-latest

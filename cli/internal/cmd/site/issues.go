@@ -95,6 +95,7 @@ func newIssuesCreateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&dueDate, "due-date", "", "整改期限 dueDate，如 2025-06-20（选填）")
 	cmd.Flags().StringVar(&beforeRecordID, "before-record-id", "", "整改前照片记录 id（选填，须属于当前项目）")
 	cmd.Flags().StringVar(&visibility, "visibility", "", "可见范围：family / shared（选填，默认 shared）")
+	core.EnumFlag(cmd, "visibility", "family", "shared")
 	return cmd
 }
 
@@ -113,6 +114,9 @@ func newIssuesUpdateCmd(app *core.App) *cobra.Command {
 			"  verify_pass           家庭成员确认复验通过，状态变为 verified，可附带 --reinspection-note。\n" +
 			"  verify_fail           家庭成员判定复验不通过，状态回到 open，可附带 --reinspection-note。\n" +
 			"  accept_with_defect    家庭成员带遗留项交付确认，状态变为 accepted_with_defect，可附带 --reinspection-note。\n\n" +
+			"人工确认：verify_pass / verify_fail（确认短语 VERIFY）与 accept_with_defect（确认短语 ACCEPT）属于验收与交付结论操作，\n" +
+			"非 --dry-run 时会先读取该整改事项并在交互式终端展示项目、整改 id、标题、当前状态、动作、复验说明与影响，需人工输入确认短语；\n" +
+			"非交互环境会直接拒绝。edit 与 submit_fix 直接写入，无需人工确认。\n\n" +
 			"访客不可调用；外部成员不可 see 家庭私密事项（返回 404）。verify_* / accept_with_defect 会为关联验收项自动追加新的复验记录，原记录不被覆盖。",
 		Args: core.ExactArgs(2),
 		Example: "  renojot issues update p_123 iss_1 --action edit --due-date 2025-06-30 --assignee-id ''\n" +
@@ -121,6 +125,30 @@ func newIssuesUpdateCmd(app *core.App) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := core.RequireFlags(cmd, "action"); err != nil {
 				return err
+			}
+			if title, phrase, impact, ok := issueConfirmMeta(action); ok && !app.DryRun {
+				projectID, issueID := args[0], args[1]
+				issue, err := fetchTarget(app, projectID, "issues", issueID, "整改事项")
+				if err != nil {
+					return err
+				}
+				details := []string{
+					detailField("项目", projectID),
+					detailField("整改 id", issueID),
+					detailField("标题", core.TruncateText(core.StringValue(issue, "title"), 60)),
+					detailField("当前状态", core.StringValue(issue, "status")),
+					detailField("动作", action),
+				}
+				if note := strings.TrimSpace(reinspectionNote); note != "" {
+					details = append(details, detailField("复验说明", core.TruncateText(note, 60)))
+				}
+				if note := strings.TrimSpace(feedbackNote); note != "" {
+					details = append(details, detailField("反馈说明", core.TruncateText(note, 60)))
+				}
+				details = core.SummaryLines(append(details, "影响: "+impact)...)
+				if err := app.RequireHumanConfirm(title, phrase, details...); err != nil {
+					return err
+				}
 			}
 			body := map[string]any{"action": action}
 			core.SetIfChanged(cmd, body, "after-record-id", "afterRecordId", afterRecordID)
@@ -153,26 +181,65 @@ func newIssuesUpdateCmd(app *core.App) *cobra.Command {
 	cmd.Flags().StringVar(&assigneeID, "assignee-id", "", "责任人用户 id（选填，edit 使用；传空串清除责任人）")
 	cmd.Flags().StringVar(&dueDate, "due-date", "", "整改期限 dueDate（选填，edit 使用）")
 	cmd.Flags().StringVar(&beforeRecordID, "before-record-id", "", "整改前照片记录 id（选填，edit 使用）")
+	core.EnumFlag(cmd, "action", "edit", "submit_fix", "verify_pass", "verify_fail", "accept_with_defect")
 	return cmd
 }
 
+func issueConfirmMeta(action string) (title, phrase, impact string, ok bool) {
+	switch action {
+	case "verify_pass":
+		return "复验整改事项", "VERIFY", "标记复验通过并关闭", true
+	case "verify_fail":
+		return "复验整改事项", "VERIFY", "标记复验不通过并退回整改", true
+	case "accept_with_defect":
+		return "接受瑕疵并关闭整改", "ACCEPT", "接受瑕疵并关闭", true
+	default:
+		return "", "", "", false
+	}
+}
+
 func newIssuesDeleteCmd(app *core.App) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "delete <project-id> <issue-id>",
 		Short: "删除整改事项",
-		Long:  "删除指定整改事项，不可恢复。仅家庭成员可调用；需要 --yes 确认（--dry-run 时会打印请求而不发送）。",
-		Args:  core.ExactArgs(2),
-		Example: "  renojot issues delete p_123 iss_456 --yes\n" +
+		Long: "删除指定整改事项及其处理轨迹，不可恢复。仅家庭成员可调用。\n" +
+			"执行前会读取目标整改事项并在交互式终端展示项目、整改 id、标题、状态、阶段、责任人与影响，需人工输入确认短语 DELETE；" +
+			"非交互环境会直接拒绝，--dry-run 时仅打印请求而不发送且无需确认。",
+		Args: core.ExactArgs(2),
+		Example: "  renojot issues delete p_123 iss_456\n" +
 			"  renojot issues delete p_123 iss_456 --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := app.RequireConfirm("删除整改事项"); err != nil {
-				return err
+			projectID, issueID := args[0], args[1]
+			if !app.DryRun {
+				issue, err := fetchTarget(app, projectID, "issues", issueID, "整改事项")
+				if err != nil {
+					return err
+				}
+				assignee := core.StringValue(issue, "assigneeName")
+				if assignee == "" {
+					assignee = core.StringValue(issue, "assigneeId")
+				}
+				details := core.SummaryLines(
+					detailField("项目", projectID),
+					detailField("整改 id", issueID),
+					detailField("标题", core.TruncateText(core.StringValue(issue, "title"), 60)),
+					detailField("状态", core.StringValue(issue, "status")),
+					detailField("阶段", core.StringValue(issue, "stageName")),
+					detailField("责任人", assignee),
+					detailField("期限", core.StringValue(issue, "dueDate")),
+					"影响: 将永久删除该整改事项及其处理轨迹，不可恢复",
+				)
+				if err := app.RequireHumanConfirm("删除整改事项", "DELETE", details...); err != nil {
+					return err
+				}
 			}
-			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", args[0], "issues", args[1]), nil)
+			data, err := app.DoJSON(http.MethodDelete, core.APIPath("projects", projectID, "issues", issueID), nil)
 			if err != nil {
 				return err
 			}
 			return app.Emit(data)
 		},
 	}
+	core.MarkHumanConfirm(cmd, "DELETE")
+	return cmd
 }

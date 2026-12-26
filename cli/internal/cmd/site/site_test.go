@@ -27,6 +27,17 @@ type recordedRequest struct {
 	RawBody     string
 }
 
+type routeResponse struct {
+	Status int
+	Body   string
+}
+
+type confirmRecord struct {
+	Title   string
+	Phrase  string
+	Details []string
+}
+
 type testEnv struct {
 	t          *testing.T
 	server     *httptest.Server
@@ -34,11 +45,14 @@ type testEnv struct {
 	requests   []recordedRequest
 	status     int
 	response   string
+	routes     map[string]routeResponse
+	confirm    core.ConfirmFunc
+	confirms   []confirmRecord
 }
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	env := &testEnv{t: t, status: http.StatusOK, response: "{}"}
+	env := &testEnv{t: t, status: http.StatusOK, response: "{}", routes: map[string]routeResponse{}}
 	loader := func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
@@ -57,9 +71,13 @@ func newTestEnv(t *testing.T) *testEnv {
 			}
 		}
 		env.requests = append(env.requests, rec)
+		status, response := env.status, env.response
+		if rt, ok := env.routes[r.Method+" "+r.URL.Path]; ok {
+			status, response = rt.Status, rt.Body
+		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(env.status)
-		_, _ = w.Write([]byte(env.response))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(response))
 	}
 	env.server = httptest.NewServer(http.HandlerFunc(loader))
 	t.Cleanup(env.server.Close)
@@ -80,6 +98,25 @@ func (e *testEnv) setResponse(status int, body string) {
 	e.response = body
 }
 
+func (e *testEnv) setRoute(method, path string, status int, body string) {
+	e.routes[method+" "+path] = routeResponse{Status: status, Body: body}
+}
+
+func (e *testEnv) setConfirmOK() {
+	e.confirm = func(title, phrase string, details []string) error { return nil }
+}
+
+func (e *testEnv) requestsByMethod(method string) []recordedRequest {
+	e.t.Helper()
+	out := make([]recordedRequest, 0, len(e.requests))
+	for _, r := range e.requests {
+		if r.Method == method {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func (e *testEnv) run(args ...string) (string, string, error) {
 	e.t.Helper()
 	out := &bytes.Buffer{}
@@ -89,6 +126,17 @@ func (e *testEnv) run(args ...string) (string, string, error) {
 	app.Err = errBuf
 	app.In = strings.NewReader("")
 	app.ConfigPath = e.configPath
+	if e.confirm != nil {
+		userConfirm := e.confirm
+		app.Confirm = func(title, phrase string, details []string) error {
+			e.confirms = append(e.confirms, confirmRecord{
+				Title:   title,
+				Phrase:  phrase,
+				Details: append([]string(nil), details...),
+			})
+			return userConfirm(title, phrase, details)
+		}
+	}
 
 	root := &cobra.Command{Use: "renojot", SilenceUsage: true, SilenceErrors: true}
 	core.AddGlobalFlags(root, app)
@@ -151,6 +199,23 @@ func assertAuth(t *testing.T, req recordedRequest) {
 	t.Helper()
 	if req.Auth != "Bearer test-token" {
 		t.Fatalf("Authorization = %q, want Bearer test-token", req.Auth)
+	}
+}
+
+func assertConfirmDetails(t *testing.T, c confirmRecord, wants ...string) {
+	t.Helper()
+	joined := strings.Join(c.Details, "\n")
+	for _, want := range wants {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("confirm details missing %q in %+v", want, c.Details)
+		}
+	}
+}
+
+func assertNoMethod(t *testing.T, env *testEnv, method string) {
+	t.Helper()
+	if n := len(env.requestsByMethod(method)); n != 0 {
+		t.Fatalf("expected no %s request, got %d (%+v)", method, n, env.requests)
 	}
 }
 
@@ -241,35 +306,82 @@ func TestStagesUpdateOnlyChanged(t *testing.T) {
 
 func TestStagesDeleteConfirmAndDryRun(t *testing.T) {
 	env := newTestEnv(t)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/stages", http.StatusOK,
+		`{"items":[{"id":"st_1","name":"水电","sortOrder":2,"status":"pending","visibility":"shared"}]}`)
+	env.setRoute(http.MethodDelete, "/api/renovation/v1/projects/p_1/stages/st_1", http.StatusOK, `{"deletedId":"st_1"}`)
 
+	// 非交互终端不能确认：退出码 2 + confirmation_required，未发送 DELETE（允许读取目标）。
 	_, _, err := env.run("stages", "delete", "p_1", "st_1")
-	requireCoreError(t, err, "confirmation_required", 0)
+	ce := requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("confirmation_required exit code = %d, want 2", ce.ExitCode)
+	}
+	assertNoMethod(t, env, http.MethodDelete)
+
+	// --yes 已移除：作为未知 flag 拒绝，且不发送任何请求。
+	env.requests = nil
+	_, _, err = env.run("stages", "delete", "p_1", "st_1", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("expected unknown flag error for --yes, got %v", err)
+	}
 	if len(env.requests) != 0 {
-		t.Fatalf("delete without --yes should not send a request")
+		t.Fatalf("--yes rejection should not send a request: %+v", env.requests)
 	}
 
-	// --dry-run 时应放行确认，打印请求并原样向上返回 ErrDryRun。
+	// --dry-run 不读取目标、不确认、不发请求，仅展示将发送的 DELETE。
+	env.requests = nil
+	env.setConfirmOK()
 	out, _, err := env.run("stages", "delete", "p_1", "st_1", "--dry-run")
 	if !errors.Is(err, core.ErrDryRun) {
 		t.Fatalf("expected ErrDryRun, got %v", err)
 	}
 	if len(env.requests) != 0 {
-		t.Fatalf("dry-run should not send a request")
+		t.Fatalf("dry-run should not send a request: %+v", env.requests)
+	}
+	if len(env.confirms) != 0 {
+		t.Fatalf("dry-run should not call confirmation: %+v", env.confirms)
 	}
 	if !strings.Contains(out, `"dryRun": true`) || !strings.Contains(out, `"method": "DELETE"`) {
 		t.Fatalf("unexpected dry-run output: %s", out)
 	}
 
-	env.setResponse(http.StatusOK, `{"deletedId":"st_1"}`)
-	_, _, err = env.run("stages", "delete", "p_1", "st_1", "--yes")
+	// 确认通过后先 GET 目标再 DELETE。
+	env.requests = nil
+	env.confirms = nil
+	env.setConfirmOK()
+	_, _, err = env.run("stages", "delete", "p_1", "st_1")
 	if err != nil {
 		t.Fatalf("stages delete: %v", err)
+	}
+	if len(env.requests) != 2 || env.requests[0].Method != http.MethodGet || env.requests[1].Method != http.MethodDelete {
+		t.Fatalf("expected GET target then DELETE, got %+v", env.requests)
 	}
 	req := env.lastRequest()
 	if req.Method != http.MethodDelete || req.Path != "/api/renovation/v1/projects/p_1/stages/st_1" {
 		t.Fatalf("unexpected request: %+v", req)
 	}
 	assertAuth(t, req)
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c := env.confirms[0]
+	if c.Title != "删除施工阶段" || c.Phrase != "DELETE" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "st_1", "水电", "2", "pending", "将永久删除该施工阶段，不可恢复")
+}
+
+func TestDeleteTargetNotFoundSkipsConfirmation(t *testing.T) {
+	env := newTestEnv(t)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/stages", http.StatusOK, `{"items":[]}`)
+	env.setConfirmOK()
+
+	_, _, err := env.run("stages", "delete", "p_1", "st_missing")
+	requireCoreError(t, err, "not_found", http.StatusNotFound)
+	if len(env.confirms) != 0 {
+		t.Fatalf("missing target should not prompt confirmation: %+v", env.confirms)
+	}
+	assertNoMethod(t, env, http.MethodDelete)
 }
 
 func TestTasksListQueryCreateUpdateDelete(t *testing.T) {
@@ -340,11 +452,22 @@ func TestTasksListQueryCreateUpdateDelete(t *testing.T) {
 	assertNoBodyField(t, req.Body, "assigneeId")
 	assertNoBodyField(t, req.Body, "relatedItemId")
 
-	_, _, err = env.run("tasks", "delete", "p_1", "t_1")
-	requireCoreError(t, err, "confirmation_required", 0)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/tasks", http.StatusOK,
+		`{"items":[{"id":"t_1","title":"买地漏","status":"open","stageName":"瓦工","dueDate":"2025-06-01"}]}`)
+	env.setRoute(http.MethodDelete, "/api/renovation/v1/projects/p_1/tasks/t_1", http.StatusOK, `{"deletedId":"t_1"}`)
 
-	env.setResponse(http.StatusOK, `{"deletedId":"t_1"}`)
-	_, _, err = env.run("tasks", "delete", "p_1", "t_1", "--yes")
+	env.requests = nil
+	_, _, err = env.run("tasks", "delete", "p_1", "t_1")
+	ce := requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("confirmation_required exit code = %d, want 2", ce.ExitCode)
+	}
+	assertNoMethod(t, env, http.MethodDelete)
+
+	env.requests = nil
+	env.confirms = nil
+	env.setConfirmOK()
+	_, _, err = env.run("tasks", "delete", "p_1", "t_1")
 	if err != nil {
 		t.Fatalf("tasks delete: %v", err)
 	}
@@ -352,6 +475,14 @@ func TestTasksListQueryCreateUpdateDelete(t *testing.T) {
 	if req.Method != http.MethodDelete || req.Path != "/api/renovation/v1/projects/p_1/tasks/t_1" {
 		t.Fatalf("unexpected request: %+v", req)
 	}
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c := env.confirms[0]
+	if c.Title != "删除待办" || c.Phrase != "DELETE" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "t_1", "买地漏", "open", "瓦工", "2025-06-01", "将永久删除该待办，不可恢复")
 }
 
 func TestInspectionsListQueryCreateUpdateDelete(t *testing.T) {
@@ -430,11 +561,22 @@ func TestInspectionsListQueryCreateUpdateDelete(t *testing.T) {
 	assertNoBodyField(t, req.Body, "isReinspection")
 	assertNoBodyField(t, req.Body, "parentInspectionId")
 
-	_, _, err = env.run("inspections", "delete", "p_1", "ins_1")
-	requireCoreError(t, err, "confirmation_required", 0)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/inspections", http.StatusOK,
+		`{"items":[{"id":"ins_1","stageName":"水电","title":"打压测试","result":"pass","isReinspection":true}]}`)
+	env.setRoute(http.MethodDelete, "/api/renovation/v1/projects/p_1/inspections/ins_1", http.StatusOK, `{"deletedId":"ins_1"}`)
 
-	env.setResponse(http.StatusOK, `{"deletedId":"ins_1"}`)
-	_, _, err = env.run("inspections", "delete", "p_1", "ins_1", "--yes")
+	env.requests = nil
+	_, _, err = env.run("inspections", "delete", "p_1", "ins_1")
+	ce := requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("confirmation_required exit code = %d, want 2", ce.ExitCode)
+	}
+	assertNoMethod(t, env, http.MethodDelete)
+
+	env.requests = nil
+	env.confirms = nil
+	env.setConfirmOK()
+	_, _, err = env.run("inspections", "delete", "p_1", "ins_1")
 	if err != nil {
 		t.Fatalf("inspections delete: %v", err)
 	}
@@ -442,6 +584,15 @@ func TestInspectionsListQueryCreateUpdateDelete(t *testing.T) {
 	if req.Method != http.MethodDelete || req.Path != "/api/renovation/v1/projects/p_1/inspections/ins_1" {
 		t.Fatalf("unexpected request: %+v", req)
 	}
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c := env.confirms[0]
+	if c.Title != "删除验收记录" || c.Phrase != "DELETE" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "ins_1", "水电", "打压测试", "pass", "是否复验: 是",
+		"将永久删除该验收记录，不可恢复；子复验记录保留但解除关联")
 }
 
 func TestIssuesCreateUpdateActionAndDelete(t *testing.T) {
@@ -497,7 +648,15 @@ func TestIssuesCreateUpdateActionAndDelete(t *testing.T) {
 		t.Fatalf("missing --action should not send a request")
 	}
 
-	env.setResponse(http.StatusOK, `{"id":"iss_1","status":"fixed_pending_verify"}`)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/issues", http.StatusOK,
+		`{"items":[{"id":"iss_1","title":"墙砖空鼓","status":"fixed_pending_verify","stageName":"瓦工","assigneeName":"张工","dueDate":"2025-06-20"}],"unresolvedCount":1}`)
+	env.setRoute(http.MethodPatch, "/api/renovation/v1/projects/p_1/issues/iss_1", http.StatusOK,
+		`{"id":"iss_1","status":"fixed_pending_verify"}`)
+	env.setConfirmOK()
+
+	// submit_fix 直接写入：不读取目标、不触发人工确认。
+	env.requests = nil
+	env.confirms = nil
 	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "submit_fix",
 		"--after-record-id", "rec_2", "--feedback-note", "已返工", "--assignee-id", "")
 	if err != nil {
@@ -507,6 +666,12 @@ func TestIssuesCreateUpdateActionAndDelete(t *testing.T) {
 	if req.Method != http.MethodPatch || req.Path != "/api/renovation/v1/projects/p_1/issues/iss_1" {
 		t.Fatalf("unexpected request: %+v", req)
 	}
+	if len(env.requests) != 1 {
+		t.Fatalf("submit_fix should send only PATCH, got %+v", env.requests)
+	}
+	if len(env.confirms) != 0 {
+		t.Fatalf("submit_fix should not require confirmation: %+v", env.confirms)
+	}
 	assertBodyField(t, req.Body, "action", "submit_fix")
 	assertBodyField(t, req.Body, "afterRecordId", "rec_2")
 	assertBodyField(t, req.Body, "feedbackNote", "已返工")
@@ -515,9 +680,47 @@ func TestIssuesCreateUpdateActionAndDelete(t *testing.T) {
 	assertNoBodyField(t, req.Body, "description")
 	assertNoBodyField(t, req.Body, "reinspectionNote")
 
+	// edit 也直接写入：不读取目标、不触发人工确认。
+	env.requests = nil
+	env.confirms = nil
+	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "edit", "--title", "新标题")
+	if err != nil {
+		t.Fatalf("issues update edit: %v", err)
+	}
+	req = env.lastRequest()
+	if req.Method != http.MethodPatch || req.Path != "/api/renovation/v1/projects/p_1/issues/iss_1" {
+		t.Fatalf("unexpected request: %+v", req)
+	}
+	if len(env.requests) != 1 {
+		t.Fatalf("edit should send only PATCH, got %+v", env.requests)
+	}
+	if len(env.confirms) != 0 {
+		t.Fatalf("edit should not require confirmation: %+v", env.confirms)
+	}
+	assertBodyField(t, req.Body, "action", "edit")
+	assertBodyField(t, req.Body, "title", "新标题")
+
+	// verify_pass 在非交互环境拒绝：退出码 2 + confirmation_required，且不发送 PATCH。
+	env.confirm = nil
+	env.requests = nil
+	env.confirms = nil
+	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "verify_pass", "--reinspection-note", "复验合格")
+	ce := requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("confirmation_required exit code = %d, want 2", ce.ExitCode)
+	}
+	assertNoMethod(t, env, http.MethodPatch)
+
+	// 确认通过后先 GET 目标再 PATCH。
+	env.requests = nil
+	env.confirms = nil
+	env.setConfirmOK()
 	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "verify_pass", "--reinspection-note", "复验合格")
 	if err != nil {
 		t.Fatalf("issues update verify_pass: %v", err)
+	}
+	if len(env.requests) != 2 || env.requests[0].Method != http.MethodGet || env.requests[1].Method != http.MethodPatch {
+		t.Fatalf("expected GET target then PATCH, got %+v", env.requests)
 	}
 	req = env.lastRequest()
 	assertBodyField(t, req.Body, "action", "verify_pass")
@@ -525,18 +728,183 @@ func TestIssuesCreateUpdateActionAndDelete(t *testing.T) {
 	assertNoBodyField(t, req.Body, "afterRecordId")
 	assertNoBodyField(t, req.Body, "feedbackNote")
 	assertNoBodyField(t, req.Body, "assigneeId")
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c := env.confirms[0]
+	if c.Title != "复验整改事项" || c.Phrase != "VERIFY" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "iss_1", "墙砖空鼓", "fixed_pending_verify", "verify_pass", "复验合格", "标记复验通过并关闭")
 
+	// verify_fail 同样需要 VERIFY 确认，影响说明为退回整改。
+	env.requests = nil
+	env.confirms = nil
+	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "verify_fail", "--reinspection-note", "仍需返工")
+	if err != nil {
+		t.Fatalf("issues update verify_fail: %v", err)
+	}
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c = env.confirms[0]
+	if c.Title != "复验整改事项" || c.Phrase != "VERIFY" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "verify_fail", "仍需返工", "标记复验不通过并退回整改")
+
+	// accept_with_defect 使用 ACCEPT 确认短语。
+	env.requests = nil
+	env.confirms = nil
+	_, _, err = env.run("issues", "update", "p_1", "iss_1", "--action", "accept_with_defect", "--reinspection-note", "遗留打胶")
+	if err != nil {
+		t.Fatalf("issues update accept_with_defect: %v", err)
+	}
+	req = env.lastRequest()
+	assertBodyField(t, req.Body, "action", "accept_with_defect")
+	assertBodyField(t, req.Body, "reinspectionNote", "遗留打胶")
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c = env.confirms[0]
+	if c.Title != "接受瑕疵并关闭整改" || c.Phrase != "ACCEPT" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "iss_1", "墙砖空鼓", "fixed_pending_verify", "accept_with_defect", "遗留打胶", "接受瑕疵并关闭")
+
+	env.setRoute(http.MethodDelete, "/api/renovation/v1/projects/p_1/issues/iss_1", http.StatusOK, `{"deletedId":"iss_1"}`)
+	env.confirm = nil
+	env.requests = nil
+	env.confirms = nil
 	_, _, err = env.run("issues", "delete", "p_1", "iss_1")
-	requireCoreError(t, err, "confirmation_required", 0)
+	ce = requireCoreError(t, err, "confirmation_required", 0)
+	if ce.ExitCode != 2 {
+		t.Fatalf("confirmation_required exit code = %d, want 2", ce.ExitCode)
+	}
+	assertNoMethod(t, env, http.MethodDelete)
 
-	env.setResponse(http.StatusOK, `{"deletedId":"iss_1"}`)
-	_, _, err = env.run("issues", "delete", "p_1", "iss_1", "--yes")
+	env.requests = nil
+	env.confirms = nil
+	env.setConfirmOK()
+	_, _, err = env.run("issues", "delete", "p_1", "iss_1")
 	if err != nil {
 		t.Fatalf("issues delete: %v", err)
 	}
 	req = env.lastRequest()
 	if req.Method != http.MethodDelete || req.Path != "/api/renovation/v1/projects/p_1/issues/iss_1" {
 		t.Fatalf("unexpected request: %+v", req)
+	}
+	if len(env.confirms) != 1 {
+		t.Fatalf("expected 1 confirmation, got %d", len(env.confirms))
+	}
+	c = env.confirms[0]
+	if c.Title != "删除整改事项" || c.Phrase != "DELETE" {
+		t.Fatalf("unexpected confirmation: %+v", c)
+	}
+	assertConfirmDetails(t, c, "p_1", "iss_1", "墙砖空鼓", "fixed_pending_verify", "瓦工", "张工",
+		"将永久删除该整改事项及其处理轨迹，不可恢复")
+}
+
+func TestIssuesUpdateVerifyEdgeCases(t *testing.T) {
+	env := newTestEnv(t)
+	env.setRoute(http.MethodGet, "/api/renovation/v1/projects/p_1/issues", http.StatusOK, `{"items":[],"unresolvedCount":0}`)
+	env.setConfirmOK()
+
+	// 目标不存在时返回 not_found，且不确认、不发送 PATCH。
+	_, _, err := env.run("issues", "update", "p_1", "iss_missing", "--action", "verify_pass")
+	requireCoreError(t, err, "not_found", http.StatusNotFound)
+	if len(env.confirms) != 0 {
+		t.Fatalf("missing target should not prompt confirmation: %+v", env.confirms)
+	}
+	assertNoMethod(t, env, http.MethodPatch)
+
+	// --dry-run 条件确认动作：零请求、不确认，仅打印将发送的 PATCH。
+	env.requests = nil
+	env.confirms = nil
+	out, _, err := env.run("issues", "update", "p_1", "iss_1", "--action", "verify_pass", "--dry-run")
+	if !errors.Is(err, core.ErrDryRun) {
+		t.Fatalf("expected ErrDryRun, got %v", err)
+	}
+	if len(env.requests) != 0 {
+		t.Fatalf("dry-run should not send a request: %+v", env.requests)
+	}
+	if len(env.confirms) != 0 {
+		t.Fatalf("dry-run should not call confirmation: %+v", env.confirms)
+	}
+	if !strings.Contains(out, `"dryRun": true`) || !strings.Contains(out, `"method": "PATCH"`) ||
+		!strings.Contains(out, `"action": "verify_pass"`) {
+		t.Fatalf("unexpected dry-run output: %s", out)
+	}
+
+	// --yes 已移除：未知 flag 拒绝且无请求。
+	env.requests = nil
+	_, _, err = env.run("issues", "delete", "p_1", "iss_1", "--yes")
+	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("expected unknown flag error for --yes, got %v", err)
+	}
+	if len(env.requests) != 0 {
+		t.Fatalf("--yes rejection should not send a request: %+v", env.requests)
+	}
+}
+
+func TestSiteMetadataConfirmAndEnums(t *testing.T) {
+	app := core.NewApp()
+	root := &cobra.Command{Use: "renojot"}
+	root.AddCommand(NewStages(app), NewTasks(app), NewInspections(app), NewIssues(app))
+
+	find := func(path ...string) *cobra.Command {
+		t.Helper()
+		cmd, _, err := root.Find(path)
+		if err != nil {
+			t.Fatalf("find %v: %v", path, err)
+		}
+		return cmd
+	}
+
+	for _, path := range [][]string{
+		{"stages", "delete"}, {"tasks", "delete"}, {"inspections", "delete"}, {"issues", "delete"},
+	} {
+		cmd := find(path...)
+		if cmd.Annotations["renojot_permission"] != "confirm" || cmd.Annotations["renojot_confirm_phrase"] != "DELETE" {
+			t.Fatalf("%v confirm annotations = %v", path, cmd.Annotations)
+		}
+	}
+
+	issuesUpdate := find("issues", "update")
+	if issuesUpdate.Annotations["renojot_permission"] == "confirm" {
+		t.Fatalf("issues update must not be marked confirm: %v", issuesUpdate.Annotations)
+	}
+	if got := strings.Join(issuesUpdate.Flags().Lookup("action").Annotations["renojot_enum"], ","); got != "edit,submit_fix,verify_pass,verify_fail,accept_with_defect" {
+		t.Fatalf("issues update action enum = %q", got)
+	}
+
+	enumCases := []struct {
+		path  []string
+		flag  string
+		value string
+	}{
+		{[]string{"stages", "create"}, "status", "pending,in_progress,done,skipped"},
+		{[]string{"stages", "create"}, "visibility", "family,shared"},
+		{[]string{"stages", "update"}, "status", "pending,in_progress,done,skipped"},
+		{[]string{"stages", "update"}, "visibility", "family,shared"},
+		{[]string{"tasks", "list"}, "status", "open,done"},
+		{[]string{"tasks", "create"}, "visibility", "family,shared"},
+		{[]string{"tasks", "update"}, "status", "open,done"},
+		{[]string{"tasks", "update"}, "visibility", "family,shared"},
+		{[]string{"inspections", "create"}, "result", "pending,pass,fail,na"},
+		{[]string{"inspections", "create"}, "visibility", "family,shared"},
+		{[]string{"inspections", "update"}, "result", "pending,pass,fail,na"},
+		{[]string{"issues", "create"}, "visibility", "family,shared"},
+	}
+	for _, tc := range enumCases {
+		cmd := find(tc.path...)
+		f := cmd.Flags().Lookup(tc.flag)
+		if f == nil {
+			t.Fatalf("%v missing flag %s", tc.path, tc.flag)
+		}
+		if got := strings.Join(f.Annotations["renojot_enum"], ","); got != tc.value {
+			t.Fatalf("%v --%s enum = %q, want %q", tc.path, tc.flag, got, tc.value)
+		}
 	}
 }
 

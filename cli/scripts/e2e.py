@@ -733,7 +733,9 @@ def main() -> int:
             "metrics": runner.metrics,
         }
         if args.metrics_out:
-            Path(args.metrics_out).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+            metrics_path = Path(args.metrics_out)
+            metrics_path.parent.mkdir(parents=True, exist_ok=True)
+            metrics_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
         printable = {k: v for k, v in summary.items() if k != "metrics"}
         print(json.dumps(printable, ensure_ascii=False, indent=2))
         return 0

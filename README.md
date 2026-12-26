@@ -92,7 +92,16 @@ flutter build apk --release --dart-define=API_BASE_URL=https://your-server.examp
 
 本机草稿和待发记录按账号、项目隔离。原生端在应用私有目录保存附件原件并用 SQLite 管理引用，Web 使用 IndexedDB。首次读取时迁移旧版本仍保存的内容。主动退出登录会清除全部本机草稿和待发记录，请先完成重发。浏览器清除站点数据或卸载应用也会清除本机副本。
 
-### 4. Agent 工作区（Qoder）
+### 4. Web 发布包构建
+
+```bash
+cd client
+./scripts/build-web-release.sh https://your-server.example
+```
+
+脚本执行 `flutter build web --release --no-web-resources-cdn`（使用本地 CanvasKit，不依赖 gstatic），并按 `flutter_bootstrap.js` 中的构建配置剔除当前 dart2js 构建不会加载的 `skwasm`/`wimp`/`webparagraph` 引擎变体、`*.symbols` 调试符号与 `flutter.js.map`，输出 `build/release/v<version>/RenoJot-v<version>-web.zip` 并刷新该目录 `SHA256SUMS.txt`（保留同目录已有 APK 条目）。
+
+### 5. Agent 工作区（Qoder）
 
 仓库内置项目级 Skill [.qoder/skills/renojot-cli/SKILL.md](.qoder/skills/renojot-cli/SKILL.md) 与 [AGENTS.md](AGENTS.md) 操作约定。将本仓库作为工作区打开后，Agent 可通过已安装的 `renojot` CLI 直接查询、创建和编辑你的装修项目数据，自动检查登录与默认项目，遇到删除/冲正/审批等高风险操作会停下来请你在终端确认。
 

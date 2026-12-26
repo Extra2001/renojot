@@ -4,6 +4,13 @@
 
 - **当前版本**：客户端 `v1.4.0`（生产已部署）、服务端 `0.9.0-m9`（生产已部署）；CLI `v0.2.0` 已发布；默认项目配额保持不变。
 
+## Web 发布包瘦身（2026-12-26）
+
+- **变动**：新增 [client/scripts/build-web-release.sh](client/scripts/build-web-release.sh)，固定 `flutter build web --release --no-web-resources-cdn --dart-define=API_BASE_URL=<url>` 并输出到临时目录，按 `flutter_bootstrap.js` 的 `_flutter.buildConfig` 判断构建目标；当前仅 dart2js/canvaskit 时剔除运行时不会加载的 `canvaskit/skwasm*`、`wimp*`、`webparagraph/`、全部 `*.symbols` 与 `flutter.js.map`，校验运行必需文件后生成确定性 zip 并刷新 `SHA256SUMS.txt`（保留同目录已有 APK 条目）。README 增加 Web 发布包构建说明。未改动现有 `client/build/release/v1.4.0/RenoJot-v1.4.0-web.zip`（GitHub Release 已发布版本保持原哈希）。
+- **验证**：`sh -n` 通过；以 `https://renojot.lab.buaaer.top` 构建到临时目录，zip 由 14.65MB 降至 6.3MB（55 个文件 → 27 个文件，解压 44.3MB → 19.2MB），`version.json` 为 `1.4.0`/`5`，`useLocalCanvasKit: true`；解压后用本地静态服务在浏览器加载，标题与 `#/auth` 路由正常，仅请求 `canvaskit/chromium/canvaskit.{js,wasm}` 与 `main.dart.js` 等必需文件，控制台零报错、无 404。
+- **风险与未完成项**：线上静态资源仍未启用 gzip/brotli 与缓存头，首屏传输未变（后续可做预压缩/nginx 配置）；Web 端字体仍按 Flutter 默认在运行时从 `fonts.gstatic.com` 拉取 Noto Sans SC 分片，国内网络环境需关注可达性；新 zip 未重新发布与上传，生产镜像未重建。
+- **下一步**：为静态资源增加预压缩与缓存头；如需彻底去掉运行时字体外链，再评估本地托管 Noto 分片或内嵌中文字体子集。
+
 ## Agent 工作区配置（2026-12-26）
 
 - **项目级 Skill 与工作区规则**：新增 [.qoder/skills/renojot-cli/SKILL.md](.qoder/skills/renojot-cli/SKILL.md)，并更新 [AGENTS.md](AGENTS.md) 与 [README.md](README.md) 说明“通过 CLI 操作用户真实项目”与“修改仓库代码”的边界。Agent 打开本仓库工作区后会先读取通用 Skill，检查 `auth whoami` 与 `context show`；未登录时请用户在本地终端输入密码一次，只有一个项目或明确匹配时自动 `context use`，随后直接操作；删除/冲正/审批等仍需真实终端人工确认。
